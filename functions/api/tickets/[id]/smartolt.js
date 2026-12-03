@@ -3,16 +3,9 @@ import { programarReevaluacion } from "../../../_lib/asociacion.js";
 import { registrarUso, escrituras } from "../../../_lib/uso-d1.js";
 import { sentenciaOnuTicket } from "../../../_lib/onus-ticket.js";
 
-// POST /api/tickets/:id/smartolt   (Editar Ticket > Cambio de campo > archivos de SmartOLT)
-// Body: {
-//   agregar:    [{ oficina_id, olt, tarjeta, puerto, sector, edificio, ubicacion, nro_clientes_afectados }]   puertos que NO estaban registrados
-//   actualizar: [{ id, nro_clientes_afectados }]                                                              puertos existentes cuyo número el usuario aceptó cambiar
-//   onus:       [{ olt, tarjeta, puerto, serial, cuenta, cedula, nombre, estado, direccion }]                 ONUs del análisis (reemplazan las que ya tuviera ese puerto)
-//   descripcion_bloque: "— Análisis SmartOLT —\n..."                                                         se agrega al final de la descripción (reemplaza el análisis anterior)
-// }
-// Los puertos que ya existen NO se tocan, salvo el número de clientes afectados cuando el usuario lo acepta puerto por puerto.
 const MAX_AGREGAR = 500, MAX_ONUS = 3000, MARCA = "— Análisis SmartOLT —";
 const t = (v, n) => String(v ?? "").trim().slice(0, n) || null;
+const numTxt = (v) => { const m = /\d+/.exec(String(v ?? "")); return m ? m[0] : null; };
 
 export async function onRequestPost({ request, env, params, waitUntil }) {
   const db = env.DB;
@@ -28,8 +21,10 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
   const agregar = Array.isArray(body.agregar) ? body.agregar : [];
   const actualizar = Array.isArray(body.actualizar) ? body.actualizar : [];
   const onus = Array.isArray(body.onus) ? body.onus : [];
+  const meta = body.archivo_meta && Array.isArray(body.archivo_meta.columnas) && body.archivo_meta.columnas.length ? body.archivo_meta : null;
+
   if (agregar.length > MAX_AGREGAR) return badRequest(`Máximo ${MAX_AGREGAR} puertos nuevos por carga.`);
-  if (onus.length > MAX_ONUS) return badRequest(`Máximo ${MAX_ONUS} ONUs por carga.`);
+  if (onus.length > MAX_ONUS) return badRequest(`Solo se pueden subir un máximo de ${MAX_ONUS.toLocaleString("es-VE")} ONUs a la vez (el archivo trae ${onus.length.toLocaleString("es-VE")}).`);
   if (!agregar.length && !actualizar.length && !onus.length && !body.descripcion_bloque) return badRequest("No hay nada que guardar.");
 
   const cant = (v) => (/^\d+$/.test(String(v ?? "").trim()) && Number.isSafeInteger(Number(v)) ? Number(v) : null);
@@ -40,11 +35,10 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
   }
   for (const a of actualizar) if (!a || !/^\d+$/.test(String(a.id ?? "")) || cant(a.nro_clientes_afectados) === null) return badRequest("Algún cambio de clientes afectados no es válido.");
 
-  // Los puertos nuevos nacen con el mismo estado que ya tienen los registros del ticket
   const ref = await db.prepare("SELECT estado_puerto FROM ticket_puertos WHERE ticket_id = ? ORDER BY id LIMIT 1").bind(ticket.id).first();
   const estadoPuerto = (ref && ref.estado_puerto) || "EN CURSO (ASIGNADO)";
 
-  // 1) puertos nuevos (si ya existe esa OLT+tarjeta+puerto en el ticket se omite: lo registrado no se toca)
+  // 1) puertos nuevos
   const existentes = (await db.prepare("SELECT olt, tarjeta, puerto FROM ticket_puertos WHERE ticket_id = ?").bind(ticket.id).all()).results
     .map((r) => `${String(r.olt).toUpperCase()}|${r.tarjeta}|${r.puerto}`);
   const ya = new Set(existentes);
@@ -76,23 +70,64 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
       valor_anterior: actual.nro_clientes_afectados, valor_nuevo: nuevo, usuario_email: usuario });
   }
 
-  // 3) ONUs: las de cada puerto del archivo reemplazan a las que ese puerto ya tuviera
-  let onusGuardadas = 0;
+  // 3) ONUs y archivo original
+  let onusGuardadas = 0, onusError = null;
   if (onus.length) {
     try {
-      const llaves = new Map();
-      onus.forEach((o) => llaves.set(`${t(o.olt, 80)}|${t(o.tarjeta, 30)}|${t(o.puerto, 30)}`, [t(o.olt, 80), t(o.tarjeta, 30), t(o.puerto, 30)]));
       const ahora = nowIso();
-      const stmts = [...llaves.values()].map(([olt, tar, pue]) => db.prepare("DELETE FROM ticket_onus WHERE ticket_id = ? AND olt IS ? AND tarjeta IS ? AND puerto IS ?").bind(ticket.id, olt, tar, pue));
-      onus.forEach((o) => stmts.push(sentenciaOnuTicket(db, ticket.id, o, ahora)));
+      let archivoId = null;
+      if (meta) {
+        const insArc = await db.prepare(
+          `INSERT INTO ticket_archivos_clientes (ticket_id, nombre_archivo, formato, hoja_nombre, columnas_json, total_filas, subido_por, subido_en)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          ticket.id,
+          t(meta.nombre_archivo, 200) || "clientes.xlsx",
+          meta.formato === "csv" ? "csv" : "xlsx",
+          t(meta.hoja_nombre, 60) || "Clientes",
+          JSON.stringify(meta.columnas.map((c) => String(c ?? "").trim())),
+          onus.length,
+          usuario,
+          ahora
+        ).run();
+        archivoId = insArc.meta.last_row_id;
+      }
+
+      const stmts = [];
+      const oltsArchivo = [...new Set(onus.map((o) => t(o.olt, 80)).filter(Boolean))];
+      if (meta && oltsArchivo.length) {
+        for (const olt of oltsArchivo) {
+          stmts.push(db.prepare("DELETE FROM ticket_onus WHERE ticket_id = ? AND UPPER(olt) = UPPER(?) AND cli_cuenta IS NULL").bind(ticket.id, olt));
+        }
+      }
+      const llaves = new Map();
+      onus.forEach((o) => {
+        const olt = t(o.olt, 80), tar = t(o.tarjeta, 30), pue = t(o.puerto, 30);
+        llaves.set(`${olt}|${tar}|${pue}`, [olt, tar, pue]);
+      });
+      for (const [olt, tar, pue] of llaves.values()) {
+        const nt = numTxt(tar), np = numTxt(pue);
+        if (olt && nt && np) {
+          stmts.push(
+            db.prepare("DELETE FROM ticket_onus WHERE ticket_id = ? AND UPPER(olt) = UPPER(?) AND (tarjeta IN (?, ?) AND puerto IN (?, ?))")
+              .bind(ticket.id, olt, tar, nt, pue, np)
+          );
+        } else {
+          stmts.push(db.prepare("DELETE FROM ticket_onus WHERE ticket_id = ? AND olt IS ? AND tarjeta IS ? AND puerto IS ?").bind(ticket.id, olt, tar, pue));
+        }
+      }
+      onus.forEach((o) => stmts.push(sentenciaOnuTicket(db, ticket.id, o, ahora, archivoId)));
       let esc = 0;
-      for (let i = 0; i < stmts.length; i += 100) esc += escrituras(await db.batch(stmts.slice(i, i + 100)));
+      for (let i = 0; i < stmts.length; i += 50) esc += escrituras(await db.batch(stmts.slice(i, i + 50)));
       onusGuardadas = onus.length;
       await registrarUso(db, "ticket_onus", esc);
-    } catch (e) { onusGuardadas = -1; }
+    } catch (e) {
+      onusGuardadas = -1;
+      onusError = e.message;
+    }
   }
 
-  // 4) descripción: el análisis nuevo reemplaza al anterior al final del texto
+  // 4) descripción
   let descripcion = false;
   const bloque = String(body.descripcion_bloque || "").trim();
   if (bloque.startsWith(MARCA)) {
@@ -106,5 +141,5 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
   }
 
   await programarReevaluacion({ env, waitUntil }, [ticket.id]);
-  return json({ ok: true, agregados, omitidos, actualizados, onus_guardadas: onusGuardadas, descripcion });
+  return json({ ok: true, agregados, omitidos, actualizados, onus_guardadas: onusGuardadas, onus_error: onusError, descripcion });
 }

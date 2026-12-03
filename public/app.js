@@ -636,11 +636,24 @@ function smoAnalizar(archivos) {
 // incluidos: Set con los estados (no LOS) que el usuario decidió sumar. LOS siempre suma.
 function smoAgrupar(analisis, incluidos) {
   const olts = new Map();
+  const onusExtra = [];
   let invalidas = 0;
   for (const o of analisis.onus) {
-    const e = smoEstado(o.status), suma = smoEsLos(e) || incluidos.has(e);
+    const e = smoEstado(o.status), suma = analisis.sinEstatus || smoEsLos(e) || incluidos.has(e);
     const b = parseInt(o.board, 10), p = parseInt(o.port, 10), olt = String(o.olt || "").trim();
-    if (!olt || !Number.isFinite(b) || !Number.isFinite(p)) { invalidas++; continue; }
+    if (!olt || !Number.isFinite(b) || !Number.isFinite(p)) {
+      if (analisis.esCruzado && suma) {
+        onusExtra.push({
+          olt: olt || "N/A", tarjeta: String(o.board || "N/A").trim() || "N/A", puerto: String(o.port || "N/A").trim() || "N/A",
+          serial: String(o.sn || "").trim(), cuenta: String(o.cli?.cuenta || "").trim(), cedula: o.cli?.cedula || "",
+          nombre: o.cli?.nombre || String(o.name || "").trim(), estado: e === "(sin estado)" ? "" : e, direccion: String(o.address || "").trim(),
+          ...(o.cli ? { cli: o.cli } : {}), ...(o.raw ? { raw: o.raw } : {}),
+        });
+      } else {
+        invalidas++;
+      }
+      continue;
+    }
     if (!olts.has(olt)) olts.set(olt, { olt, puertos: new Map(), direcciones: [] });
     const g = olts.get(olt), k = `${b}|${p}`;
     if (!g.puertos.has(k)) g.puertos.set(k, { board: b, port: p, por: {}, afectados: 0, direcciones: [], onus: [] });
@@ -649,16 +662,22 @@ function smoAgrupar(analisis, incluidos) {
     if (suma) {
       pt.afectados++;
       if (o.address) { g.direcciones.push(o.address); pt.direcciones.push(o.address); }
-      const n = o.cli ? { cuenta: String(o.cli.cuenta || "").replace(/\D/g, "").replace(/^0+(?=\d)/, ""), cedula: o.cli.cedula || "", nombre: o.cli.nombre || "" } : smoParsearName(o.name);
-      pt.onus.push({ olt, tarjeta: `Tarjeta ${b}`, puerto: `Puerto ${p}`, serial: String(o.sn || "").trim(), cuenta: n.cuenta, cedula: n.cedula,
-        nombre: n.nombre || String(o.name || "").trim(), estado: e, direccion: String(o.address || "").trim(), ...(o.cli ? { cli: o.cli } : {}) });
+      const n = o.cli ? { cuenta: String(o.cli.cuenta || "").trim(), cedula: o.cli.cedula || "", nombre: o.cli.nombre || "" } : smoParsearName(o.name);
+      pt.onus.push({
+        olt, tarjeta: `Tarjeta ${b}`, puerto: `Puerto ${p}`, serial: String(o.sn || "").trim(), cuenta: n.cuenta, cedula: n.cedula,
+        nombre: n.nombre || String(o.name || "").trim(), estado: e === "(sin estado)" ? "" : e, direccion: String(o.address || "").trim(),
+        ...(o.cli ? { cli: o.cli } : {}), ...(o.raw ? { raw: o.raw } : {}),
+      });
     }
   }
-  const salida = [...olts.values()].map((g) => ({ olt: g.olt, direcciones: g.direcciones,
+  const salida = [...olts.values()].map((g) => ({
+    olt: g.olt, direcciones: g.direcciones,
     puertos: [...g.puertos.values()].sort((a, b) => a.board - b.board || a.port - b.port)
-      .map((pt) => ({ ...pt, ubicacion: smoUbicacionDePuerto(pt.direcciones, pt.afectados) })) }));
+      .map((pt) => ({ ...pt, ubicacion: smoUbicacionDePuerto(pt.direcciones, pt.afectados) })),
+  }));
   salida.sort((a, b) => a.olt.localeCompare(b.olt));
   salida.invalidas = invalidas;
+  salida.onusExtra = onusExtra;
   return salida;
 }
 function smoDetalleEstados(por) { return Object.entries(por).sort((a, b) => b[1] - a[1]).map(([e, n]) => `${e} ${n}`).join(", "); }
@@ -732,15 +751,15 @@ function smoAplicarAEstado(oficinasState, grupos, ctx) {
 const smoNum = (v) => { const m = /\d+/.exec(String(v ?? "")); return m ? parseInt(m[0], 10) : null; };
 function smoCompararConTicket(grupos, registros, ctx) {
   const { oficinas, oltOficina, maxTarjeta, maxPuerto } = ctx;
-  const r = { nuevos: [], cambios: [], iguales: 0, cubiertos: [], sinOficina: [], fuera: [], onus: [] };
+  const r = { nuevos: [], cambios: [], iguales: 0, cubiertos: [], sinOficina: [], fuera: [], onus: [...(grupos.onusExtra || [])] };
   for (const g of grupos) {
     const delOlt = registros.filter((x) => String(x.olt || "").trim().toUpperCase() === g.olt.toUpperCase());
     const ref = delOlt[0] || null;
     let ofi = ref ? { id: ref.oficina_id, nombre: ref.oficina_nombre } : smoOficinaDeOlt(g.olt, oficinas, oltOficina);
     for (const p of g.puertos) {
       if (p.afectados <= 0) continue;
-      if (p.board < 1 || p.board > maxTarjeta || p.port < 1 || p.port > maxPuerto) { r.fuera.push(`${g.olt} tarjeta ${p.board} puerto ${p.port}`); continue; }
       r.onus.push(...p.onus);
+      if (p.board < 1 || p.board > maxTarjeta || p.port < 1 || p.port > maxPuerto) { r.fuera.push(`${g.olt} tarjeta ${p.board} puerto ${p.port}`); continue; }
       const exacto = delOlt.find((x) => smoNum(x.tarjeta) === p.board && smoNum(x.puerto) === p.port && !/^todos?$/i.test(String(x.puerto)));
       if (exacto) {
         if (Number(exacto.nro_clientes_afectados || 0) === p.afectados) r.iguales++;
@@ -775,22 +794,48 @@ function smoPreguntarEstados(analisis, estadosOtros) {
     document.getElementById("smo_cancel").onclick = () => cerrar(null);
   });
 }
-// ---- Flujo 1: archivo ya cruzado (generado por la app "Clientes por OLT") ----
-// Se reconoce por sus encabezados ("Nro. de contrato" + "Serial ONU"). Sus ONUs entran al mismo análisis que las de SmartOLT,
-// pero traen los datos del cliente, que se guardan con el ticket sin consultar la base de Grafana.
-const CC_COLS = { nombre: "nombre", tel_casa: "telefono", tel_oficina: "telefono oficina", correo: "correo", cuenta: "nro. de contrato", cedula: "cedula",
-  sucursal: "sucursal", olt: "olt", tarjeta: "tarjeta", puerto: "puerto", sector: "sector", municipio: "municipio", direccion: "direccion",
-  estado_contrato: "estatus grafana", status: "estatus smartolt", sn: "serial onu", visto: "visto en smartolt" };
-const CC_OBLIGATORIAS = ["cuenta", "olt", "tarjeta", "puerto", "sn"];
-function ccEsEncabezadoCruzado(enc) { const n = enc.map(cliNormEncabezado); return n.includes("nro. de contrato") && n.includes("serial onu"); }
-// Devuelve { tipo: "cruzado", filas } o { tipo: "smartolt", texto }
+// ---- Flujo 1: archivo ya cruzado (Clientes por OLT / archivo propio de clientes) ----
+// Se lee con todas sus filas y columnas como texto ("tal cual"), sin juzgar columnas faltantes.
+const CC_MAX_ONUS = 3000;
+const CC_ALIASES = {
+  ticket: ["numero de ticket", "nro de ticket", "nro. de ticket", "n° ticket", "no ticket", "ticket", "ticket cmr"],
+  nombre: ["nombre del cliente", "nombre / compania", "nombre/compania", "nombre", "cliente"],
+  cuenta: ["nro. de contrato", "nro de contrato", "numero de contrato", "nro contrato", "numero de cuenta", "cuenta", "contrato"],
+  sn: ["serial onu", "serial", "sn"],
+  tel_casa: ["telefono", "telefono de casa", "tel casa", "celular"],
+  tel_oficina: ["telefono oficina", "telefono de oficina", "tel oficina"],
+  correo: ["correo", "correo electronico", "email"],
+  cedula: ["cedula", "identificacion externo", "identificacion", "rif"],
+  estado_geo: ["estado"],
+  municipio: ["ciudad", "municipio"],
+  parroquia: ["localidad", "parroquia"],
+  sector: ["sector"],
+  edificio: ["edificio", "nombre del edificio"],
+  oficina: ["oficina"],
+  sucursal: ["sucursal"],
+  direccion: ["direccion"],
+  olt: ["olt"],
+  tarjeta: ["tarjeta", "board"],
+  puerto: ["puerto", "port"],
+  estado_contrato: ["estado del contrato", "estatus grafana", "estado contrato"],
+  status: ["estatus smartolt", "estado smartolt", "status", "estatus onu"],
+  visto: ["visto en smartolt", "visto"],
+};
+function ccEsEncabezadoCruzado(enc) {
+  const n = enc.map(cliNormEncabezado);
+  const esSmartOltPuro = n.includes("sn") && n.includes("board") && n.includes("port") && n.includes("status");
+  if (esSmartOltPuro) return false;
+  return n.includes("nro. de contrato") || n.includes("nro de contrato") || n.includes("numero de contrato")
+    || n.includes("serial onu") || n.includes("nombre del cliente") || n.includes("estado del contrato");
+}
 async function ccLeerArchivo(file) {
   const buf = await file.arrayBuffer();
   if (/\.xlsx?$/i.test(file.name)) {
     const wb = XLSX.read(buf, { type: "array" });
-    const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" }).map((r) => r.map((v) => String(v ?? "").trim()));
-    if (!filas.length || !ccEsEncabezadoCruzado(filas[0])) throw new Error("el Excel no es el archivo ya cruzado (faltan «Nro. de contrato» y «Serial ONU»). Para SmartOLT use el CSV.");
-    return { tipo: "cruzado", filas };
+    const hojaNombre = wb.SheetNames[0];
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[hojaNombre], { header: 1, raw: false, defval: "" }).map((r) => r.map((v) => String(v ?? "").trim()));
+    if (!filas.length) throw new Error("El archivo Excel está vacío.");
+    return { tipo: "cruzado", filas, hojaNombre, formato: "xlsx" };
   }
   const texto = cliDecodificar(new Uint8Array(buf));
   const lineas = texto.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
@@ -799,31 +844,44 @@ async function ccLeerArchivo(file) {
   const enc = cliPartirLinea(primera, delim) || [];
   if (!ccEsEncabezadoCruzado(enc)) return { tipo: "smartolt", texto };
   const filas = lineas.filter((l) => l.trim()).map((l) => (cliPartirLinea(l, delim) || []).map((v) => String(v ?? "").trim()));
-  return { tipo: "cruzado", filas };
+  return { tipo: "cruzado", filas, hojaNombre: "Clientes", formato: "csv" };
 }
 function ccParsear(filas) {
-  const enc = filas[0].map(cliNormEncabezado), idx = {};
-  for (const [k, nombre] of Object.entries(CC_COLS)) { const p = enc.indexOf(nombre); if (p >= 0) idx[k] = p; }
-  const faltan = CC_OBLIGATORIAS.filter((k) => idx[k] === undefined).map((k) => CC_COLS[k]);
-  if (faltan.length) throw new Error("al archivo ya cruzado le faltan columnas: " + faltan.join(", "));
-  const onus = [], malformadas = [];
+  let ultCol = filas[0].length - 1;
+  while (ultCol > 0 && !String(filas[0][ultCol] ?? "").trim()) ultCol--;
+  const columnas = filas[0].slice(0, ultCol + 1).map((c) => String(c ?? "").trim());
+  const enc = columnas.map(cliNormEncabezado);
+  const idx = {};
+  for (const [k, lista] of Object.entries(CC_ALIASES)) {
+    const p = lista.map((alias) => enc.indexOf(alias)).find((pos) => pos >= 0);
+    if (p !== undefined) idx[k] = p;
+  }
+  const onus = [];
   for (let i = 1; i < filas.length; i++) {
     const f = filas[i];
-    if (!f.some((v) => v)) continue;
+    if (!f.some((v) => String(v ?? "").trim() !== "")) continue;
+    const raw = columnas.map((_, k) => String(f[k] ?? "").trim());
     const g = (k) => (idx[k] === undefined ? "" : String(f[idx[k]] ?? "").trim());
-    if (!g("olt") || !g("tarjeta") || !g("puerto")) { malformadas.push(i + 1); continue; }
-    onus.push({ sn: g("sn"), name: g("nombre"), olt: g("olt"), board: g("tarjeta"), port: g("puerto"), onu: "", status: g("status"), address: g("direccion"), contact: "",
-      cli: { cuenta: g("cuenta"), nombre: g("nombre"), cedula: g("cedula"), correo: g("correo"), tel_casa: g("tel_casa"), tel_oficina: g("tel_oficina"),
-        direccion: g("direccion"), municipio: g("municipio"), sector: g("sector"), estado_contrato: g("estado_contrato"), sucursal: g("sucursal") } });
+    onus.push({
+      sn: g("sn"), name: g("nombre"), olt: g("olt"), board: g("tarjeta"), port: g("puerto"),
+      onu: "", status: g("status"), address: g("direccion") || g("edificio"), contact: "",
+      raw,
+      cli: {
+        cuenta: g("cuenta"), nombre: g("nombre"), cedula: g("cedula"), correo: g("correo"),
+        tel_casa: g("tel_casa"), tel_oficina: g("tel_oficina"), direccion: g("direccion"),
+        estado_geo: g("estado_geo"), municipio: g("municipio"), parroquia: g("parroquia"),
+        sector: g("sector"), edificio: g("edificio"), oficina: g("oficina"),
+        estado_contrato: g("estado_contrato"), sucursal: g("sucursal"),
+      },
+    });
   }
-  return { onus, malformadas };
+  const tieneEstatus = idx.status !== undefined && onus.some((o) => o.status !== "");
+  return { onus, columnas, tieneEstatus, malformadas: [] };
 }
-// Lee los archivos elegidos y devuelve { analisis, incluidos, malos } (null si el usuario canceló la ventana de estados).
-// Reconoce solo el tipo de archivo: SmartOLT (flujo 2: solo llena los datos del ticket) o ya cruzado (flujo 1: además guarda los datos del cliente).
 async function smoLeerYPreguntar(files) {
   if (typeof cliParsearAuditoria !== "function") throw new Error("No se cargó el lector de SmartOLT; recargue la página (Ctrl+F5).");
   const archivos = [], malos = [];
-  let nCruzados = 0, nSmart = 0;
+  let nCruzados = 0, nSmart = 0, archivoMeta = null, tieneEstatus = true;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     try {
@@ -831,8 +889,9 @@ async function smoLeerYPreguntar(files) {
       if (lec.tipo === "cruzado") {
         const a = ccParsear(lec.filas);
         nCruzados++;
+        if (!a.tieneEstatus) tieneEstatus = false;
+        if (!archivoMeta) archivoMeta = { nombre_archivo: f.name, formato: lec.formato, hoja_nombre: lec.hojaNombre, columnas: a.columnas };
         archivos.push({ nombre: f.name, fecha: "", orden: i, onus: a.onus });
-        if (a.malformadas.length) malos.push(`${f.name}: ${a.malformadas.length} fila(s) sin OLT, tarjeta o puerto omitidas`);
       } else {
         const a = cliParsearAuditoria(lec.texto);
         const nm = cliParsearNombreSmartolt(f.name);
@@ -845,13 +904,21 @@ async function smoLeerYPreguntar(files) {
   if (nCruzados && nSmart) throw new Error("No mezcle el archivo ya cruzado con archivos de SmartOLT en la misma carga: súbalos por separado.");
   if (!archivos.length) throw new Error(malos.join(" · "));
   const analisis = smoAnalizar(archivos);
+  analisis.esCruzado = nCruzados > 0;
+  analisis.sinEstatus = nCruzados > 0 && !tieneEstatus;
   if (!analisis.onus.length) throw new Error("Los archivos no traen ONUs.");
-  if (nCruzados) malos.push("Archivo ya cruzado: los datos del cliente se guardan con las ONU del ticket (no se consulta Grafana).");
-  const otros = Object.keys(analisis.estados).filter((e) => !smoEsLos(e)).sort();
+  if (analisis.onus.length > CC_MAX_ONUS) {
+    throw new Error(`El archivo trae ${formatearMiles(analisis.onus.length)} ONUs; solo se pueden subir un máximo de ${formatearMiles(CC_MAX_ONUS)} ONUs a la vez.`);
+  }
+  if (nCruzados) malos.push("Archivo ya cruzado: se conserva tal cual (todas sus filas y columnas en texto) y se asocia al ticket.");
   let incluidos = new Set();
-  if (otros.length) { incluidos = await smoPreguntarEstados(analisis, otros); if (!incluidos) return null; }
-  return { analisis, incluidos, malos };
+  if (!analisis.sinEstatus) {
+    const otros = Object.keys(analisis.estados).filter((e) => !smoEsLos(e)).sort();
+    if (otros.length) { incluidos = await smoPreguntarEstados(analisis, otros); if (!incluidos) return null; }
+  }
+  return { analisis, incluidos, malos, archivo_meta: archivoMeta };
 }
+let SMO_ARCHIVO_META = null;
 let SMO_ONUS = [];
 let MAPA_ONUS = [];   // TODAS las ONUs de los archivos de SmartOLT (cualquier estado): alimentan el mapa de clientes del Informe 2
 // Envía en lotes de 100 al mapa de clientes. No bloquea ni rompe el flujo del ticket si falla.
@@ -899,6 +966,7 @@ async function enviarMapaClientes(onus) {
       const oltsNuevas = new Set(grupos.map((g) => g.olt));
       SMO_ONUS = SMO_ONUS.filter((o) => !oltsNuevas.has(o.olt)).concat(r.onus);   // un nuevo análisis reemplaza solo las OLTs que trae
       renderOficinas();
+      SMO_ARCHIVO_META = lectura.archivo_meta || null;
       const d = el("c_descripcion");
       d.value = smoEscribirEnDescripcion(d.value, smoTextoDescripcion(analisis, grupos, incluidos));
       d.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1349,6 +1417,7 @@ function limpiarFormularioCrear() {
   cat.dispatchEvent(new Event("change"));      // vacía Afectación y Comentario y oculta la ubicación
   oficinasState = [];
   SMO_ONUS = [];
+  SMO_ARCHIVO_META = null;
   const smoF = document.getElementById("smo_archivos"); if (smoF) smoF.value = "";
   const smoM = document.getElementById("smo_msg"); if (smoM) { smoM.textContent = ""; smoM.className = "msg"; }
   enlaceState = [nuevaFilaEnlace()];
@@ -1393,10 +1462,11 @@ document.getElementById("btn_crear_ticket").addEventListener("click", async () =
       puertos,
     };
     if (["RESUELTO", "CERRADO"].includes(payload.estado_ticket)) Object.assign(payload, leerFechasSolCierre("c"));
-    // ONUs de SmartOLT: solo las de puertos que siguen en el ticket (si el usuario quitó un puerto, sus ONUs no se guardan)
+    // ONUs de SmartOLT o archivo ya cruzado
     const llaves = new Set(puertos.map((p) => `${p.olt}|${p.tarjeta}|${p.puerto}`));
-    const onusTicket = SMO_ONUS.filter((o) => llaves.has(`${o.olt}|${o.tarjeta}|${o.puerto}`));
+    const onusTicket = SMO_ARCHIVO_META ? SMO_ONUS : SMO_ONUS.filter((o) => llaves.has(`${o.olt}|${o.tarjeta}|${o.puerto}`));
     if (onusTicket.length) payload.onus = onusTicket;
+    if (SMO_ARCHIVO_META) payload.archivo_meta = SMO_ARCHIVO_META;
     if (dupVigente(payload.ticket_cmr)) payload.token_duplicado = DUP.token;
     const res = await apiSend("/tickets", "POST", payload);
     DUP.cmr = null; DUP.token = null; DUP.hasta = 0;
@@ -1579,13 +1649,15 @@ document.getElementById("mcs_btn").addEventListener("click", async () => {
     const decision = await mcsRevisar(cmp, analisis);
     if (!decision) { showMsg(msg, "Cancelado: no se modificó nada.", true); return; }
     const res = await apiSend(`/tickets/${encodeURIComponent(mcTicket.ticket_cmr)}/smartolt`, "POST", {
-      agregar: cmp.nuevos, actualizar: decision.actualizar, onus: cmp.onus, descripcion_bloque: smoTextoDescripcion(analisis, grupos, incluidos),
+      agregar: cmp.nuevos, actualizar: decision.actualizar, onus: cmp.onus,
+      archivo_meta: lectura.archivo_meta || null,
+      descripcion_bloque: smoTextoDescripcion(analisis, grupos, incluidos),
     });
     await mcRefrescarTicket();
     document.getElementById("mcs_archivos").value = "";
-    const cr = "";
+    const cr = res.onus_error ? ` ⚠ Error guardando ONUs: ${res.onus_error}.` : "";
     showMsg(msg, `Listo: ${res.agregados} puerto(s) agregado(s), ${res.actualizados} con clientes afectados actualizados, ${res.onus_guardadas > 0 ? res.onus_guardadas : 0} ONU(s) registradas. El detalle quedó en la descripción.` + cr +
-      (malos.length ? " " + malos.join(" · ") : ""), true);
+      (malos.length ? " " + malos.join(" · ") : ""), !res.onus_error);
   } catch (err) { showMsg(msg, err.message, false); }
   finally { btn.disabled = false; }
 });

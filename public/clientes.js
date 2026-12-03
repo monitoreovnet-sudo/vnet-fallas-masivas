@@ -981,6 +981,17 @@ function ccaHojaSectores(filas) {
     } catch (err) { caja.innerHTML = ""; }
   }
   window.ccaCargarOpciones = () => { cargarOpciones(); cargarDomino(); if (grid) setTimeout(() => { const g = el("cca_grid"); if (g) { g.style.height = Math.max(360, window.innerHeight - g.getBoundingClientRect().top - 14) + "px"; grid.setHeight(g.style.height); grid.redraw(true); } }, 50); };
+  function archivoUnicoDe(filas) {
+    if (!filas || !filas.length || !ultimo || !ultimo.archivos) return null;
+    if (!filas.every((f) => Array.isArray(f.raw) && f.archivo_id && ultimo.archivos[f.archivo_id])) return null;
+    const ids = [...new Set(filas.map((f) => f.archivo_id))];
+    const primero = ultimo.archivos[ids[0]];
+    if (!primero || !Array.isArray(primero.columnas) || !primero.columnas.length) return null;
+    const firma = JSON.stringify(primero.columnas);
+    if (!ids.every((id) => JSON.stringify((ultimo.archivos[id] || {}).columnas) === firma)) return null;
+    return { ...primero, varios: ids.length > 1 };
+  }
+
   function pintar(d) {
     const r = d.resumen, filas = d.filas;
     const tile = (n, t) => `<div class="ml-tile"><b>${num(n)}</b><span>${t}</span></div>`;
@@ -988,17 +999,42 @@ function ccaHojaSectores(filas) {
       `${tile(r.sin_cruzar_excluidas, "ONUs sin cruzar no incluidas")}${tile(r.no_activos_excluidos, "Clientes no activos no incluidos")}</div>` +
       (r.truncado ? '<div class="ml-badge b-aviso">La lista es muy grande: se muestran solo los primeros 60.000 registros. Acota los filtros.</div>' : "");
     if (grid) { try { grid.destroy(); } catch (e) { /* ya destruida */ } grid = null; }
-    if (!filas.length) { el("cca_tabla").innerHTML = '<p class="hint">No hay clientes con esos filtros. Prueba quitando algún filtro o revisando que el ticket tenga una auditoría asociada.</p>'; return; }
+    if (!filas.length) { el("cca_tabla").innerHTML = '<p class="hint">No hay clientes con esos filtros. Prueba quitando algún filtro o revisando que el ticket tenga una auditoría o archivo asociado.</p>'; return; }
     el("cca_tabla").innerHTML = '<p class="hint" id="cca_conteo">Cargando tabla…</p><div id="cca_grid"></div>';
-    const cols = CCA_COLUMNAS.map(([c, t]) => ({
-      title: t, field: c, headerFilter: "input", headerSort: true, minWidth: 90,
-      formatter: (cell) => esc(ccaValorCelda(c, cell.getValue(), fmtF)),
-      headerFilterFunc: (hv, rv) => ccaValorCelda(c, rv, fmtF).toLowerCase().includes(String(hv).toLowerCase()),
-      ...(c === "nombre" ? { frozen: true } : {}),
-    }));
+
+    ultimo = d;
+    const arc = archivoUnicoDe(filas);
+    let cols, dataGrid;
+    if (arc) {
+      dataGrid = filas.map((f) => {
+        const o = { ...f };
+        arc.columnas.forEach((_, i) => { o["c_" + i] = f.raw[i] ?? ""; });
+        return o;
+      });
+      cols = arc.columnas.map((titulo, i) => ({
+        title: titulo, field: "c_" + i, headerFilter: "input", headerSort: true, minWidth: 90,
+        formatter: (cell) => esc(cell.getValue() ?? ""),
+        headerFilterFunc: (hv, rv) => String(rv ?? "").toLowerCase().includes(String(hv).toLowerCase()),
+        ...(i === 1 ? { frozen: true } : {}),
+      }));
+    } else {
+      dataGrid = filas;
+      const COLS_EXT = [
+        ...CCA_COLUMNAS.slice(0, 4),
+        ["serial", "Serial ONU"], ["correo", "Correo"], ["estado_geo", "Estado"], ["ciudad", "Ciudad"],
+        ["localidad", "Localidad"], ...CCA_COLUMNAS.slice(4, 5), ["edificio", "Edificio"], ...CCA_COLUMNAS.slice(5),
+      ];
+      cols = COLS_EXT.map(([c, t]) => ({
+        title: t, field: c, headerFilter: "input", headerSort: true, minWidth: 90,
+        formatter: (cell) => esc(ccaValorCelda(c, cell.getValue(), fmtF)),
+        headerFilterFunc: (hv, rv) => ccaValorCelda(c, rv, fmtF).toLowerCase().includes(String(hv).toLowerCase()),
+        ...(c === "nombre" ? { frozen: true } : {}),
+      }));
+    }
+
     const alto = () => Math.max(360, window.innerHeight - el("cca_grid").getBoundingClientRect().top - 14);
     el("cca_grid").style.height = alto() + "px";
-    grid = new Tabulator("#cca_grid", { data: filas, columns: cols, layout: "fitDataFill", height: alto(), placeholder: "Sin resultados con esos filtros de columna" });
+    grid = new Tabulator("#cca_grid", { data: dataGrid, columns: cols, layout: "fitDataFill", height: alto(), placeholder: "Sin resultados con esos filtros de columna" });
     const conteo = () => { if (!grid) return; const n = grid.getDataCount("active"); el("cca_conteo").textContent = `${num(n)} de ${num(filas.length)} registros. Cada columna tiene su filtro y se puede ordenar con un clic en el encabezado. El Excel y el CSV bajan lo que se ve en la tabla.`; };
     grid.on("tableBuilt", conteo); grid.on("dataFiltered", () => setTimeout(conteo, 0)); grid.on("renderComplete", conteo);
   }
@@ -1021,16 +1057,40 @@ function ccaHojaSectores(filas) {
   }
   const hoy = () => new Date().toISOString().slice(0, 10);
   const filasVisibles = () => (grid ? grid.getData("active") : ultimo.filas);
+  const nombreDescarga = (arc, ext) => {
+    if (!arc || arc.varios || !arc.nombre_archivo) return `clientes_afectados_${hoy()}.${ext}`;
+    return arc.nombre_archivo.replace(/\.(xlsx|xls|csv)$/i, "") + "." + ext;
+  };
   el("cca_xlsx").addEventListener("click", () => {
     if (!sinCambios()) return;
     const visibles = filasVisibles();
+    const arc = archivoUnicoDe(visibles);
     const wb = XLSX.utils.book_new();
+    if (arc) {
+      const aoa = [arc.columnas, ...visibles.map((f) => arc.columnas.map((_, i) => f.raw[i] ?? ""))];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), (arc.hoja_nombre || "Clientes").slice(0, 31));
+      XLSX.writeFile(wb, nombreDescarga(arc, "xlsx"));
+      return;
+    }
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ccaFilasExcel(visibles, fmtF)), CCA_HOJA_CLIENTES);
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ccaResumenTickets(visibles, fmtF)), CCA_HOJA_TICKETS);
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ccaHojaSectores(visibles)), CCA_HOJA_SECTORES);
     XLSX.writeFile(wb, `clientes_afectados_${hoy()}.xlsx`);
   });
-  el("cca_csv").addEventListener("click", () => { if (sinCambios()) exportarCSVGenerico(ccaFilasExcel(filasVisibles(), fmtF), `clientes_afectados_${hoy()}.csv`); });
+  el("cca_csv").addEventListener("click", () => {
+    if (!sinCambios()) return;
+    const visibles = filasVisibles();
+    const arc = archivoUnicoDe(visibles);
+    if (arc) {
+      const aoa = [arc.columnas, ...visibles.map((f) => arc.columnas.map((_, i) => f.raw[i] ?? ""))];
+      const csv = aoa.map((r) => r.map((v) => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(",")).join("\r\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8;" }));
+      a.download = nombreDescarga(arc, "csv");
+      a.click();
+      URL.revokeObjectURL(a.href);
+      return;
+    }
+    exportarCSVGenerico(ccaFilasExcel(visibles, fmtF), `clientes_afectados_${hoy()}.csv`);
+  });
   el("cca_buscar").addEventListener("click", buscar);
   ["cca_ticket", "cca_olt"].forEach((id) => el(id).addEventListener("keydown", (e) => { if (e.key === "Enter") buscar(); }));
   const previo = window.cliCargarAuditorias;

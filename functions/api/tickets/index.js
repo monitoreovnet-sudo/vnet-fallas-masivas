@@ -197,15 +197,36 @@ export async function onRequestPost({ request, env, waitUntil }) {
     });
   }
 
-  // ONUs de SmartOLT del ticket (serial, cédula si la traían, nombre...). Si falla no se pierde el ticket ya creado.
+  // ONUs de SmartOLT o archivo ya cruzado del ticket. Si falla no se pierde el ticket ya creado.
   let onusGuardadas = 0;
   if (Array.isArray(onus) && onus.length) {
+    if (onus.length > MAX_ONUS) {
+      return badRequest(`Solo se pueden subir un máximo de ${MAX_ONUS.toLocaleString("es-VE")} ONUs a la vez (el archivo trae ${onus.length.toLocaleString("es-VE")}).`);
+    }
     try {
       const t = (v, n) => String(v ?? "").trim().slice(0, n) || null;
       const ahora = nowIso();
-      const stmts = onus.slice(0, MAX_ONUS).map((o) => sentenciaOnuTicket(db, ticketId, o, ahora));
+      let archivoId = null;
+      const meta = body.archivo_meta && Array.isArray(body.archivo_meta.columnas) && body.archivo_meta.columnas.length ? body.archivo_meta : null;
+      if (meta) {
+        const insArc = await db.prepare(
+          `INSERT INTO ticket_archivos_clientes (ticket_id, nombre_archivo, formato, hoja_nombre, columnas_json, total_filas, subido_por, subido_en)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          ticketId,
+          t(meta.nombre_archivo, 200) || "clientes.xlsx",
+          meta.formato === "csv" ? "csv" : "xlsx",
+          t(meta.hoja_nombre, 60) || "Clientes",
+          JSON.stringify(meta.columnas.map((c) => String(c ?? "").trim())),
+          onus.length,
+          usuario,
+          ahora
+        ).run();
+        archivoId = insArc.meta.last_row_id;
+      }
+      const stmts = onus.map((o) => sentenciaOnuTicket(db, ticketId, o, ahora, archivoId));
       let esc = 0;
-      for (let i = 0; i < stmts.length; i += 100) esc += escrituras(await db.batch(stmts.slice(i, i + 100)));
+      for (let i = 0; i < stmts.length; i += 50) esc += escrituras(await db.batch(stmts.slice(i, i + 50)));
       onusGuardadas = stmts.length;
       await registrarUso(db, "ticket_onus", esc);
     } catch (e) { onusGuardadas = -1; }
