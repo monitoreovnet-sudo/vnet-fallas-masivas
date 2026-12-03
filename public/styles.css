@@ -959,6 +959,10 @@ input, select, textarea, .multi-cat summary, .multi-cat .multi-lista { font-fami
 .dom-leyenda { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; font-size: 13px; }
 .dom-leyenda span { display: inline-flex; align-items: center; gap: 7px; }
 .dom-leyenda i { width: 16px; height: 16px; border-radius: 4px; border: 2px solid rgba(0, 0, 0, .35); display: inline-block; }
+.dom-dropzone { border: 2px dashed #b9a3c4; border-radius: 10px; padding: 26px 16px; text-align: center; background: #faf7fc; cursor: pointer; margin: 12px 0; transition: background .15s, border-color .15s; }
+.dom-dropzone:hover, .dom-dropzone:focus-visible, .dom-dropzone.sobre { background: #f1e7f6; border-color: var(--purple, #6B1B7A); outline: none; }
+.dom-drop-texto { font-size: 14px; color: var(--text, #241B2E); margin-bottom: 6px; }
+.dom-drop-archivo { word-break: break-word; }
 
 /* Reporte General de Clientes (Informe 2) */
 .ig-ruta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 14px; font-size: 14px; }

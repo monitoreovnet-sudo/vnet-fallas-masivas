@@ -1633,6 +1633,33 @@ function mcMostrarSmartolt() {
     && mcPuertos.length > 0 && mcPuertos.every((p) => p.olt && p.olt !== "N/A") && !mcEsEnlace(mcPuertos);
   caja.classList.toggle("hidden", !ok);
 }
+async function cargarClientesEnTicket(ticketCmr, files, puertosActuales = null, alListoParaRevisar = null) {
+  let puertos = puertosActuales;
+  if (!Array.isArray(puertos)) {
+    const det = await apiGet(`/tickets/${encodeURIComponent(ticketCmr)}`);
+    puertos = det.puertos || [];
+  }
+  const lectura = await smoLeerYPreguntar(files);
+  if (!lectura) return { cancelado: true, mensaje: "Análisis cancelado: no se modificó nada." };
+  const { analisis, incluidos, malos } = lectura;
+  const grupos = smoAgrupar(analisis, incluidos);
+  const cmp = smoCompararConTicket(grupos, puertos, { oficinas: LOOKUPS.oficinas, oltOficina: LOOKUPS.olt_oficina, maxTarjeta: NUM_TARJETAS, maxPuerto: NUM_PUERTOS });
+  if (alListoParaRevisar) alListoParaRevisar();
+  const decision = await mcsRevisar(cmp, analisis);
+  if (!decision) return { cancelado: true, mensaje: "Cancelado: no se modificó nada." };
+  const res = await apiSend(`/tickets/${encodeURIComponent(ticketCmr)}/smartolt`, "POST", {
+    agregar: cmp.nuevos, actualizar: decision.actualizar, onus: cmp.onus,
+    archivo_meta: lectura.archivo_meta || null,
+    descripcion_bloque: smoTextoDescripcion(analisis, grupos, incluidos),
+  });
+  if (res.agregados > 0 || res.actualizados > 0) { pizarraDatos = []; reporteDatos = []; cicloDatos = []; }
+  const cr = res.onus_error ? ` ⚠ Error guardando ONUs: ${res.onus_error}.` : "";
+  const mensaje = `Listo: ${res.agregados} puerto(s) agregado(s), ${res.actualizados} con clientes afectados actualizados, ${res.onus_guardadas > 0 ? res.onus_guardadas : 0} ONU(s) registradas. El detalle quedó en la descripción.` + cr +
+    (malos.length ? " " + malos.join(" · ") : "");
+  return { ok: true, res, mensaje, onus_error: !!res.onus_error };
+}
+window.cargarClientesEnTicket = cargarClientesEnTicket;
+
 document.getElementById("mcs_btn").addEventListener("click", async () => {
   const msg = document.getElementById("mcs_msg"), btn = document.getElementById("mcs_btn");
   const files = [...document.getElementById("mcs_archivos").files];
@@ -1640,24 +1667,11 @@ document.getElementById("mcs_btn").addEventListener("click", async () => {
   if (!files.length) { showMsg(msg, "Seleccione al menos un archivo CSV de SmartOLT.", false); return; }
   btn.disabled = true; showMsg(msg, "Analizando...", true);
   try {
-    const lectura = await smoLeerYPreguntar(files);
-    if (!lectura) { showMsg(msg, "Análisis cancelado: no se modificó nada.", true); return; }
-    const { analisis, incluidos, malos } = lectura;
-    const grupos = smoAgrupar(analisis, incluidos);
-    const cmp = smoCompararConTicket(grupos, mcPuertos, { oficinas: LOOKUPS.oficinas, oltOficina: LOOKUPS.olt_oficina, maxTarjeta: NUM_TARJETAS, maxPuerto: NUM_PUERTOS });
-    msg.textContent = "";
-    const decision = await mcsRevisar(cmp, analisis);
-    if (!decision) { showMsg(msg, "Cancelado: no se modificó nada.", true); return; }
-    const res = await apiSend(`/tickets/${encodeURIComponent(mcTicket.ticket_cmr)}/smartolt`, "POST", {
-      agregar: cmp.nuevos, actualizar: decision.actualizar, onus: cmp.onus,
-      archivo_meta: lectura.archivo_meta || null,
-      descripcion_bloque: smoTextoDescripcion(analisis, grupos, incluidos),
-    });
+    const out = await cargarClientesEnTicket(mcTicket.ticket_cmr, files, mcPuertos, () => { msg.textContent = ""; });
+    if (out.cancelado) { showMsg(msg, out.mensaje, true); return; }
     await mcRefrescarTicket();
     document.getElementById("mcs_archivos").value = "";
-    const cr = res.onus_error ? ` ⚠ Error guardando ONUs: ${res.onus_error}.` : "";
-    showMsg(msg, `Listo: ${res.agregados} puerto(s) agregado(s), ${res.actualizados} con clientes afectados actualizados, ${res.onus_guardadas > 0 ? res.onus_guardadas : 0} ONU(s) registradas. El detalle quedó en la descripción.` + cr +
-      (malos.length ? " " + malos.join(" · ") : ""), !res.onus_error);
+    showMsg(msg, out.mensaje, !out.onus_error);
   } catch (err) { showMsg(msg, err.message, false); }
   finally { btn.disabled = false; }
 });

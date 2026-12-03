@@ -966,18 +966,139 @@ function ccaHojaSectores(filas) {
     se.value = ae;
     el("cca_olts").innerHTML = (L.olts || []).map((o) => `<option value="${esc(o.codigo)}"></option>`).join("");
   }
+  function cerrarMenuDomino() { const m = document.getElementById("dom_menu_ctx"); if (m) m.remove(); }
+  document.addEventListener("click", (e) => { if (!e.target.closest("#dom_menu_ctx")) cerrarMenuDomino(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") cerrarMenuDomino(); });
+  window.addEventListener("wheel", (e) => { if (!e.target.closest || !e.target.closest("#dom_menu_ctx")) cerrarMenuDomino(); }, { passive: true });
+
+  function abrirMenuDomino(ev, ticketCmr) {
+    cerrarMenuDomino();
+    const menu = document.createElement("div");
+    menu.id = "dom_menu_ctx";
+    menu.className = "menu-fila";
+    menu.innerHTML = `<div class="menu-fila-titulo">Ticket ${esc(ticketCmr)}</div>` +
+      `<button type="button" data-accion="cargar">Cargar clientes</button>`;
+    document.body.appendChild(menu);
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(4, Math.min(ev.clientX, window.innerWidth - w - 8)) + "px";
+    menu.style.top = Math.max(4, Math.min(ev.clientY, window.innerHeight - h - 8)) + "px";
+    menu.querySelector('[data-accion="cargar"]').addEventListener("click", () => {
+      cerrarMenuDomino();
+      abrirModalCargarDomino(ticketCmr);
+    });
+  }
+
+  function abrirModalCargarDomino(ticketCmr) {
+    const previo = document.getElementById("modal_dom_cargar");
+    if (previo) previo.remove();
+    const ov = document.createElement("div");
+    ov.id = "modal_dom_cargar";
+    ov.className = "modal-overlay";
+    ov.style.zIndex = "9990";
+    ov.innerHTML = `<div class="modal-box smo-modal">
+      <h3>Cargar clientes · Ticket ${esc(ticketCmr)}</h3>
+      <p class="hint">Sube uno o varios CSV de SmartOLT ("ONUs list") o el archivo ya cruzado (.xlsx, .xls, .csv).</p>
+      <div class="dom-dropzone" id="dom_drop" tabindex="0" role="button" aria-label="Seleccionar o arrastrar archivo">
+        <div class="dom-drop-texto">Arrastra el archivo aquí o <strong>haz clic para buscarlo</strong></div>
+        <div class="dom-drop-archivo hint" id="dom_drop_info">Ningún archivo seleccionado</div>
+        <input type="file" id="dom_drop_input" accept=".csv,.txt,.xlsx,.xls" multiple class="hidden" />
+      </div>
+      <div id="dom_c_msg" class="msg"></div>
+      <div class="modal-botones">
+        <button type="button" class="btn-secondary" id="dom_c_cancelar">Cancelar</button>
+        <button type="button" class="btn-primary" id="dom_c_ok" disabled>Analizar archivos</button>
+      </div>
+    </div>`;
+    document.body.appendChild(ov);
+
+    const drop = ov.querySelector("#dom_drop");
+    const inp = ov.querySelector("#dom_drop_input");
+    const info = ov.querySelector("#dom_drop_info");
+    const msgM = ov.querySelector("#dom_c_msg");
+    const btnOk = ov.querySelector("#dom_c_ok");
+    const btnCancel = ov.querySelector("#dom_c_cancelar");
+    let archivos = [], ocupado = false;
+
+    const fijarArchivos = (lista) => {
+      archivos = [...(lista || [])];
+      if (!archivos.length) {
+        info.textContent = "Ningún archivo seleccionado";
+        btnOk.disabled = true;
+        return;
+      }
+      info.textContent = archivos.map((f) => f.name).join(" · ");
+      msgM.textContent = "";
+      msgM.className = "msg";
+      btnOk.disabled = false;
+    };
+
+    const cerrar = () => { if (!ocupado) ov.remove(); };
+    ov.addEventListener("click", (e) => { if (e.target === ov) cerrar(); });
+    btnCancel.addEventListener("click", cerrar);
+    drop.addEventListener("click", () => inp.click());
+    drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inp.click(); } });
+    inp.addEventListener("change", () => fijarArchivos(inp.files));
+
+    ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      drop.classList.add("sobre");
+    }));
+    ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      drop.classList.remove("sobre");
+    }));
+    drop.addEventListener("drop", (e) => {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) fijarArchivos(e.dataTransfer.files);
+    });
+    ov.addEventListener("dragover", (e) => e.preventDefault());
+    ov.addEventListener("drop", (e) => e.preventDefault());
+
+    btnOk.addEventListener("click", async () => {
+      if (ocupado || !archivos.length) return;
+      ocupado = true; btnOk.disabled = true; btnCancel.disabled = true;
+      msgM.className = "msg ok"; msgM.textContent = "Analizando...";
+      try {
+        if (typeof window.cargarClientesEnTicket !== "function") throw new Error("Recarga la página (Ctrl+F5) para activar la carga.");
+        const out = await window.cargarClientesEnTicket(ticketCmr, archivos, null, () => { msgM.textContent = ""; });
+        if (out.cancelado) {
+          msgM.className = "msg ok"; msgM.textContent = out.mensaje;
+          return;
+        }
+        ocupado = false;
+        ov.remove();
+        el("cca_ticket").value = ticketCmr;
+        await Promise.all([cargarDomino(), buscar()]);
+        const m = el("cca_msg");
+        if (m) { m.className = "msg " + (out.onus_error ? "error" : "ok"); m.textContent = out.mensaje; }
+      } catch (err) {
+        msgM.className = "msg error"; msgM.textContent = err.message;
+      } finally {
+        ocupado = false;
+        if (document.body.contains(ov)) { btnOk.disabled = !archivos.length; btnCancel.disabled = false; }
+      }
+    });
+  }
+
   async function cargarDomino() {
     const caja = el("cca_domino"); if (!caja) return;
     try {
       const d = await apiGet("/clientes/tickets-activos");
       if (!d.tickets.length) { caja.innerHTML = '<div class="dom-wrap"><h4>Tickets activos</h4><p class="hint">No hay tickets con falla activa.</p></div>'; return; }
-      const fichas = d.tickets.map((t) => `<button type="button" class="dom-ficha ${t.cruzado ? "dom-ok" : "dom-no"}" data-ticket="${esc(t.ticket_cmr)}" title="${esc(t.oficinas || "Sin oficina")} · ${esc(t.estado_ticket || "")}${t.cruzado ? "" : " · sin clientes cruzados"}">` +
+      const fichas = d.tickets.map((t) => `<button type="button" class="dom-ficha ${t.cruzado ? "dom-ok" : "dom-no"}" data-ticket="${esc(t.ticket_cmr)}" title="${esc(t.oficinas || "Sin oficina")} · ${esc(t.estado_ticket || "")}${t.cruzado ? "" : " · sin clientes cruzados (clic derecho para cargar)"}">` +
         `<span class="dom-num">${esc(t.ticket_cmr)}</span><span class="dom-med">${t.total ? num(t.cruzadas) + " de " + num(t.total) : "sin ONUs"}</span></button>`).join("");
       caja.innerHTML = `<div class="dom-wrap"><h4>Tickets activos (${num(d.tickets.length)})</h4><div class="dom-tablero">${fichas}</div>` +
         `<div class="dom-leyenda"><span><i class="dom-ok"></i>Cruzado: se consiguió el cliente de Grafana de al menos una ONU del ticket (${num(d.cruzados)})</span>` +
         `<span><i class="dom-no"></i>Sin cruzar: falla activa sin ningún cliente cruzado (${num(d.sin_cruzar)})</span></div>` +
-        `<p class="hint">Cada ficha muestra el número del ticket y, abajo, cuántas ONUs se cruzaron de las que tiene. Pulsa una ficha para ver sus clientes en la tabla.</p></div>`;
-      caja.querySelectorAll(".dom-ficha").forEach((b) => b.addEventListener("click", () => { el("cca_ticket").value = b.dataset.ticket; buscar(); }));
+        `<p class="hint">Cada ficha muestra el número del ticket y, abajo, cuántas ONUs se cruzaron de las que tiene. Pulsa una ficha para ver sus clientes en la tabla (clic derecho en una ficha gris para cargar clientes).</p></div>`;
+      caja.querySelectorAll(".dom-ficha").forEach((b) => {
+        b.addEventListener("click", () => { el("cca_ticket").value = b.dataset.ticket; buscar(); });
+        if (b.classList.contains("dom-no")) {
+          b.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            abrirMenuDomino(e, b.dataset.ticket);
+          });
+        }
+      });
     } catch (err) { caja.innerHTML = ""; }
   }
   window.ccaCargarOpciones = () => { cargarOpciones(); cargarDomino(); if (grid) setTimeout(() => { const g = el("cca_grid"); if (g) { g.style.height = Math.max(360, window.innerHeight - g.getBoundingClientRect().top - 14) + "px"; grid.setHeight(g.style.height); grid.redraw(true); } }, 50); };
