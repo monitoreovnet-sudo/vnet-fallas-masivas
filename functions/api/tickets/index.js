@@ -1,4 +1,4 @@
-import { json, badRequest, currentUserEmail, logCambio, nowIso } from "../../_lib/helpers.js";
+import { json, badRequest, forbidden, currentUserEmail, getCurrentUser, logCambio, nowIso } from "../../_lib/helpers.js";
 import { sentenciaOnuTicket } from "../../_lib/onus-ticket.js";
 import { programarReevaluacion } from "../../_lib/asociacion.js";
 import { verificarTokenDuplicado } from "../../_lib/auth.js";
@@ -70,6 +70,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
     afectacion,
     comentario,
     descripcion,
+    avance_cmr,
+    causa_falla,
+    correctivo,
     oficina_id,
     puertos, // [{ olt, tarjeta, puerto, sector, edificio, ubicacion, no_clientes_reportaron, nro_clientes_afectados }]
     onus, // opcional: ONUs de los archivos de SmartOLT [{ olt, tarjeta, puerto, serial, cuenta, cedula, nombre, estado, direccion }]
@@ -107,12 +110,23 @@ export async function onRequestPost({ request, env, waitUntil }) {
   const estadoFinal = estado_ticket || "EN CURSO (ASIGNADO)";
   const esResuelto = estadoFinal === "RESUELTO" || estadoFinal === "CERRADO";
   const esCerrado = estadoFinal === "CERRADO";
+
+  if (esResuelto) {
+    const user = await getCurrentUser(db, request);
+    if (!["administrador", "supervisor"].includes(user.rol)) {
+      return forbidden("Solo administradores y supervisores pueden crear un ticket en estado RESUELTO o CERRADO.");
+    }
+  }
+
   const limpia = (v) => String(v || "").trim() || null;
   const sCmr = esResuelto ? limpia(fecha_solucion_cmr) : null;
   const cCmr = esCerrado ? limpia(fecha_cierre_cmr) : null;
   const cCda = esCerrado ? limpia(fecha_cierre_cda) : null;
   let sCda = esResuelto ? limpia(fecha_solucion_cda) : null;
   if (!sCda && cCda) sCda = cCda;   // sin fecha de solución del CDA pero con cierre del CDA: la solución toma la fecha del cierre
+  const avanceFinal = esResuelto ? (String(avance_cmr || "").trim().slice(0, 2000) || null) : null;
+  const causaFinal = esResuelto ? (String(causa_falla || "").trim().slice(0, 2000) || null) : null;
+  const correctivoFinal = esResuelto ? (String(correctivo || "").trim().slice(0, 2000) || null) : null;
   const FECHA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
   if ([sCmr, cCmr, sCda, cCda].some((v) => v && !FECHA.test(v))) return badRequest("Alguna fecha de solución o cierre no tiene un formato válido.");
 
@@ -122,8 +136,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
     .prepare(
       `INSERT INTO tickets
         (ticket_cmr, tickets_vinculados, fecha_apertura_cda, fecha_apertura_cmr, fecha_falla, estado_ticket, fecha_solucion_cmr, fecha_solucion_cda,
-         unidad_resolutoria, categoria_afectacion, afectacion, comentario, descripcion, oficina_id, creado_por, creado_en, actualizado_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-4 hours'), datetime('now','-4 hours'))`
+         unidad_resolutoria, categoria_afectacion, afectacion, comentario, descripcion, avance_cmr, oficina_id, creado_por, creado_en, actualizado_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-4 hours'), datetime('now','-4 hours'))`
     )
     .bind(
       String(ticket_cmr),
@@ -139,6 +153,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
       afectacion || null,
       comentario || null,
       descripcion || null,
+      avanceFinal,
       oficinaPrincipal,
       usuario
     )
@@ -164,8 +179,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
       .prepare(
         `INSERT INTO ticket_puertos
           (ticket_id, oficina_id, olt, tarjeta, puerto, sector, edificio, ubicacion, no_clientes_reportaron, nro_clientes_afectados, estado_puerto,
-           fecha_solucion_cmr, fecha_solucion_cda, fecha_cierre_cmr, fecha_cierre_cda, creado_en, actualizado_en)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-4 hours'), datetime('now','-4 hours'))`
+           fecha_solucion_cmr, fecha_solucion_cda, fecha_cierre_cmr, fecha_cierre_cda, causa_falla, correctivo, creado_en, actualizado_en)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-4 hours'), datetime('now','-4 hours'))`
       )
       .bind(
         ticketId,
@@ -182,7 +197,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
         sCmr,
         sCda,
         cCmr,
-        cCda
+        cCda,
+        causaFinal,
+        correctivoFinal
       )
       .run();
 

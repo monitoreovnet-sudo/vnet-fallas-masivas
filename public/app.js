@@ -277,11 +277,17 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 // ---------------------------------------------------------------
 let LOOKUPS = null;
 
+function estadosTicketParaCrear() {
+  const todos = (LOOKUPS && LOOKUPS.estados_ticket) || [];
+  if (currentUser && ["administrador", "supervisor"].includes(currentUser.rol)) return todos;
+  return todos.filter((e) => !["RESUELTO", "CERRADO"].includes(e.nombre));
+}
+
 async function loadLookups() {
   LOOKUPS = await apiGet("/lookups");
   await cargarConfigReportes();
 
-  fillSelect(document.getElementById("c_estado_ticket"), LOOKUPS.estados_ticket, { valueKey: "nombre" });
+  fillSelect(document.getElementById("c_estado_ticket"), estadosTicketParaCrear(), { valueKey: "nombre" });
   fillSelect(document.getElementById("c_unidad_resolutoria"), LOOKUPS.unidades_resolutorias, { valueKey: "nombre" });
   fillSelect(document.getElementById("c_categoria"), LOOKUPS.categorias, { valueKey: "id" });
   renderComentariosCrear();
@@ -1399,7 +1405,11 @@ function actualizarBloqueResolucion() {
     el.classList.toggle("hidden", !cerrado);
     if (!cerrado) el.querySelector("input[type=datetime-local]").value = "";
   });
-  if (!resuelto && !cerrado) limpiarFechasSolCierre("c");
+  if (!resuelto && !cerrado) {
+    limpiarFechasSolCierre("c");
+    const av = document.getElementById("c_avance_cmr");
+    if (av) av.value = "";
+  }
 }
 document.getElementById("c_estado_ticket").addEventListener("change", actualizarBloqueResolucion);
 
@@ -1461,7 +1471,11 @@ document.getElementById("btn_crear_ticket").addEventListener("click", async () =
       descripcion: document.getElementById("c_descripcion").value,
       puertos,
     };
-    if (["RESUELTO", "CERRADO"].includes(payload.estado_ticket)) Object.assign(payload, leerFechasSolCierre("c"));
+    if (["RESUELTO", "CERRADO"].includes(payload.estado_ticket)) {
+      Object.assign(payload, leerFechasSolCierre("c"), leerTextosSolCierre("c"));
+      const avance = document.getElementById("c_avance_cmr").value.trim();
+      if (avance) payload.avance_cmr = avance;
+    }
     // ONUs de SmartOLT o archivo ya cruzado
     const llaves = new Set(puertos.map((p) => `${p.olt}|${p.tarjeta}|${p.puerto}`));
     const onusTicket = SMO_ARCHIVO_META ? SMO_ONUS : SMO_ONUS.filter((o) => llaves.has(`${o.olt}|${o.tarjeta}|${o.puerto}`));
@@ -1873,7 +1887,7 @@ function htmlFechasSolucionCierre(p, conTextos) {
     + (conTextos ? `<div class="field" style="grid-column:1/-1"><label>Causa de la falla</label><textarea id="${p}_causa" rows="3" maxlength="2000" placeholder="Opcional"></textarea></div>
       <div class="field" style="grid-column:1/-1"><label>Correctivo de la falla</label><textarea id="${p}_correctivo" rows="3" maxlength="2000" placeholder="Opcional"></textarea></div>` : "");
 }
-["e4", "e5", "c"].forEach((p) => { document.getElementById(`${p}_fechas`).innerHTML = htmlFechasSolucionCierre(p, p !== "c"); });
+["e4", "e5", "c"].forEach((p) => { document.getElementById(`${p}_fechas`).innerHTML = htmlFechasSolucionCierre(p, true); });
 const leerFechasSolCierre = (p) => soloLlenas({
   fecha_solucion_cmr: document.getElementById(`${p}_sol_cmr`).value, fecha_cierre_cmr: document.getElementById(`${p}_cie_cmr`).value,
   fecha_solucion_cda: document.getElementById(`${p}_sol_cda`).value, fecha_cierre_cda: document.getElementById(`${p}_cie_cda`).value,
@@ -3237,6 +3251,7 @@ const TABS_OCULTAS = ["informe_general", "informe_olt", "clientes"];
 
 function aplicarPermisosRol() {
   document.getElementById("topbar_usuario_nombre").textContent = currentUser.nombre || currentUser.email || "";
+  if (LOOKUPS) fillSelect(document.getElementById("c_estado_ticket"), estadosTicketParaCrear(), { valueKey: "nombre" });
 
   const permitidas = (TABS_POR_ROL[currentUser.rol] || []).filter((t) => !TABS_OCULTAS.includes(t));
   document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
