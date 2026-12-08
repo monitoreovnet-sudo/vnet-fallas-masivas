@@ -3232,8 +3232,8 @@ const TABS_POR_ROL = {
 };
 
 // Pestañas ocultas para todos los roles (se pueden volver a mostrar quitándolas de esta lista).
-// "Reporte General de Clientes" y "Clientes por OLT" pasaron a la app "Clientes por OLT".
-const TABS_OCULTAS = ["informe_general", "informe_olt"];
+// "Reporte General de Clientes" y "Clientes por OLT" pasaron a la app "Clientes por OLT"; "Repositorio de clientes" también se oculta.
+const TABS_OCULTAS = ["informe_general", "informe_olt", "clientes"];
 
 function aplicarPermisosRol() {
   document.getElementById("topbar_usuario_nombre").textContent = currentUser.nombre || currentUser.email || "";
