@@ -32,6 +32,7 @@ INSERT INTO catalogo_afectaciones (categoria_id, nombre, orden) VALUES
 ((SELECT id FROM catalogo_categorias WHERE nombre = 'HERRAMIENTAS VNET'), 'TOOLBOX', 3),
 ((SELECT id FROM catalogo_categorias WHERE nombre = 'HERRAMIENTAS VNET'), 'NICE', 4),
 ((SELECT id FROM catalogo_categorias WHERE nombre = 'HERRAMIENTAS VNET'), 'CXONE', 5),
+((SELECT id FROM catalogo_categorias WHERE nombre = 'HERRAMIENTAS VNET'), 'FORTICLIENT', 6),
 ((SELECT id FROM catalogo_categorias WHERE nombre = 'MERCADEO'), 'PORTAL WEB VNET', 1);
 
 INSERT INTO catalogo_comentarios (nombre, orden) VALUES
