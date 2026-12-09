@@ -1623,7 +1623,7 @@ async function mcBuscarTicket() {
     const etiqueta = ac.solucion ? "Solución / Cierre" : "Cambio";
     document.getElementById("mc_btn_masivo").textContent = ac.solucion ? "SOLUCIÓN / CIERRE MASIVO" : "CAMBIO MASIVO";
     document.getElementById("mc_btn_puertos").textContent = ac.solucion ? "SOLUCIÓN / CIERRE PUNTUAL" : "CAMBIO PUNTUAL";
-    document.getElementById("mc_alcance_hint").textContent = `Este ticket tiene ${formatearMiles(n)} registros. ¿${etiqueta} masivo (todo el ticket) o puntual (un registro)?`;
+    document.getElementById("mc_alcance_hint").textContent = `Este ticket tiene ${formatearMiles(n)} registros. ¿${etiqueta} masivo (todo el ticket) o puntual (registros seleccionados)?`;
     document.getElementById("mc_alcance").classList.remove("hidden");
     mcAlcance = null;
     document.getElementById("mc_btn_masivo").classList.add("btn-secondary"); document.getElementById("mc_btn_masivo").classList.remove("btn-primary");
@@ -1794,7 +1794,7 @@ function mcRenderEscenario2() {
   mcPuertos.forEach((p, idx) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><input type="radio" name="e2_registro" class="e2-sel" data-idx="${idx}" title="Elegir este registro" /></td>
+      <td><input type="checkbox" class="e2-sel" data-idx="${idx}" title="Elegir este registro" /></td>
       <td>
         <select class="e2-oficina" data-idx="${idx}" disabled>
           <option value="${p.oficina_id || ""}" selected>${escHtml(p.oficina_nombre || "Sin oficina")}</option>
@@ -1833,40 +1833,67 @@ function mcRenderEscenario2() {
 document.getElementById("e2_btn_guardar").addEventListener("click", async () => {
   const msg = document.getElementById("mc_msg");
   const tbody = document.querySelector("#e2_table tbody");
-  const marcada = tbody.querySelector(".e2-sel:checked");
-  if (!marcada) { showMsg(msg, "Elige el registro que quieres cambiar (casilla de la primera columna).", false); return; }
-  const idx = Number(marcada.dataset.idx);
-  const p = mcPuertos[idx];
-  const oficina_id = tbody.querySelector(`.e2-oficina[data-idx="${idx}"]`).value || null;
-  const olt = tbody.querySelector(`.e2-olt[data-idx="${idx}"]`).value.trim();
-  const tarjeta = tbody.querySelector(`.e2-tarjeta[data-idx="${idx}"]`).value.trim();
-  const puerto = tbody.querySelector(`.e2-puerto[data-idx="${idx}"]`).value.trim();
-  if (!olt || !tarjeta || !puerto) { showMsg(msg, "OLT, Tarjeta y Puerto no pueden quedar vacíos.", false); return; }
-  const sector = tbody.querySelector(`.e2-sector[data-idx="${idx}"]`).value.trim();
-  const edificio = tbody.querySelector(`.e2-edificio[data-idx="${idx}"]`).value.trim();
-  if (!sector || !edificio) { showMsg(msg, "Sector y Edificio no pueden quedar vacíos.", false); return; }
-  const conteo = (clase, etiqueta) => {
-    const t = tbody.querySelector(`.${clase}[data-idx="${idx}"]`).value.trim();
-    if (!/^\d+$/.test(t)) throw new Error(`${etiqueta} debe ser un número entero mayor o igual a 0.`);
-    return Number(t);
-  };
-  let afectados, reportaron;
-  try { afectados = conteo("e2-afectados", "Clientes afectados"); reportaron = conteo("e2-reportaron", "Clientes que reportaron"); }
-  catch (err) { showMsg(msg, err.message, false); return; }
+  const marcadas = [...tbody.querySelectorAll(".e2-sel:checked")];
+  if (!marcadas.length) {
+    showMsg(msg, "Marca uno o varios registros que quieres cambiar (casillas de la primera columna).", false);
+    return;
+  }
 
-  const cambio = {};
-  if (String(oficina_id || "") !== String(p.oficina_id || "")) cambio.oficina_id = oficina_id;
-  if (olt !== p.olt) cambio.olt = olt;
-  if (tarjeta !== p.tarjeta) cambio.tarjeta = tarjeta;
-  if (puerto !== p.puerto) cambio.puerto = puerto;
-  if (sector !== String(p.sector ?? "")) cambio.sector = sector;
-  if (edificio !== String(p.edificio ?? "")) cambio.edificio = edificio;
-  if (afectados !== Number(p.nro_clientes_afectados ?? 0)) cambio.nro_clientes_afectados = afectados;
-  if (reportaron !== Number(p.no_clientes_reportaron ?? 0)) cambio.no_clientes_reportaron = reportaron;
-  if (Object.keys(cambio).length === 0) { showMsg(msg, "No hay cambios para guardar en ese registro.", false); return; }
+  const puertosCambios = [];
   try {
-    await apiSend(`/tickets/${mcTicket.id}/puertos`, "PATCH", { puertos: [{ id: p.id, ...cambio }] });
-    showMsg(msg, "Registro actualizado correctamente.", true);
+    for (const marcada of marcadas) {
+      const idx = Number(marcada.dataset.idx);
+      const p = mcPuertos[idx];
+      const oficina_id = tbody.querySelector(`.e2-oficina[data-idx="${idx}"]`).value || null;
+      const olt = tbody.querySelector(`.e2-olt[data-idx="${idx}"]`).value.trim();
+      const tarjeta = tbody.querySelector(`.e2-tarjeta[data-idx="${idx}"]`).value.trim();
+      const puerto = tbody.querySelector(`.e2-puerto[data-idx="${idx}"]`).value.trim();
+      if (!olt || !tarjeta || !puerto) {
+        throw new Error(`Fila ${idx + 1}: OLT, Tarjeta y Puerto no pueden quedar vacíos.`);
+      }
+
+      const sector = tbody.querySelector(`.e2-sector[data-idx="${idx}"]`).value.trim();
+      const edificio = tbody.querySelector(`.e2-edificio[data-idx="${idx}"]`).value.trim();
+      if (!sector || !edificio) {
+        throw new Error(`Fila ${idx + 1}: Sector y Edificio no pueden quedar vacíos.`);
+      }
+
+      const conteo = (clase, etiqueta) => {
+        const t = tbody.querySelector(`.${clase}[data-idx="${idx}"]`).value.trim();
+        if (!/^\d+$/.test(t)) throw new Error(`Fila ${idx + 1}: ${etiqueta} debe ser un número entero mayor o igual a 0.`);
+        return Number(t);
+      };
+
+      const afectados = conteo("e2-afectados", "Clientes afectados");
+      const reportaron = conteo("e2-reportaron", "Clientes que reportaron");
+
+      const cambio = {};
+      if (String(oficina_id || "") !== String(p.oficina_id || "")) cambio.oficina_id = oficina_id;
+      if (olt !== p.olt) cambio.olt = olt;
+      if (tarjeta !== p.tarjeta) cambio.tarjeta = tarjeta;
+      if (puerto !== p.puerto) cambio.puerto = puerto;
+      if (sector !== String(p.sector ?? "")) cambio.sector = sector;
+      if (edificio !== String(p.edificio ?? "")) cambio.edificio = edificio;
+      if (afectados !== Number(p.nro_clientes_afectados ?? 0)) cambio.nro_clientes_afectados = afectados;
+      if (reportaron !== Number(p.no_clientes_reportaron ?? 0)) cambio.no_clientes_reportaron = reportaron;
+
+      if (Object.keys(cambio).length > 0) {
+        puertosCambios.push({ id: p.id, ...cambio });
+      }
+    }
+  } catch (err) {
+    showMsg(msg, err.message, false);
+    return;
+  }
+
+  if (!puertosCambios.length) {
+    showMsg(msg, "No hay cambios para guardar en los registros seleccionados.", false);
+    return;
+  }
+
+  try {
+    await apiSend(`/tickets/${mcTicket.id}/puertos`, "PATCH", { puertos: puertosCambios });
+    showMsg(msg, `${puertosCambios.length} registro(s) actualizado(s) correctamente.`, true);
     mcFinalizarCambio();
   } catch (err) {
     showMsg(msg, err.message, false);
