@@ -30,7 +30,6 @@ const CAMPOS_TICKET = {
   avance_cmr: { tipo: "txt", max: 2000 },
   fecha_falla: { tipo: "fecha" },
   fecha_apertura_cmr: { tipo: "fecha", noVacio: true },
-  fecha_solucion_cda: { tipo: "fecha" },
   fecha_solucion_cmr: { tipo: "fecha" },
 };
 const CAMPOS_REGISTRO = {
@@ -44,7 +43,6 @@ const CAMPOS_REGISTRO = {
   correctivo: { tipo: "txt", max: 2000 },
   no_clientes_reportaron: { tipo: "cant" },
   nro_clientes_afectados: { tipo: "cant" },
-  fecha_cierre_cda: { tipo: "fecha" },
   fecha_cierre_cmr: { tipo: "fecha" },
   oficina: { tipo: "oficina" },      // se recibe el NOMBRE y se guarda oficina_id
 };

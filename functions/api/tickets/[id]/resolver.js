@@ -25,11 +25,10 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
 
   const alcance = body.alcance === "PUNTUAL" ? "PUNTUAL" : body.alcance === "MASIVO" ? "MASIVO" : null;
   if (!alcance) return badRequest("Indica si la solución es masiva o puntual.");
-  // Se puede indicar una sola de las dos fechas: la que no se envía se deja como estaba en cada registro.
   const cmr = String(body.fecha_solucion_cmr || "").trim() || null;
-  const cda = String(body.fecha_solucion_cda || "").trim() || null;
-  if (!cmr && !cda) return badRequest("Debe indicar al menos una fecha de solución (CMR o CDA).");
-  if ((cmr && !FECHA.test(cmr)) || (cda && !FECHA.test(cda))) return badRequest("Las fechas de solución no tienen un formato válido.");
+  if (!cmr) return badRequest("Debe indicar la fecha de solución CMR.");
+  if (!FECHA.test(cmr)) return badRequest("La fecha de solución CMR no tiene un formato válido.");
+  const cda = new Date(Date.now() - 4 * 3600000).toISOString().slice(0, 19);
 
   const { results: registros } = await db
     .prepare("SELECT id, estado_puerto, fecha_solucion_cmr, fecha_solucion_cda FROM ticket_puertos WHERE ticket_id = ?")

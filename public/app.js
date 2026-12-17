@@ -1366,11 +1366,15 @@ async function revisarTicketRepetidoInterno(cmr) {
 }
 document.getElementById("c_ticket_cmr").addEventListener("blur", () => { revisarTicketRepetido(); });
 
-// Fecha del registro del CDA: campo oculto, siempre el momento en que se crea el ticket (no se edita después).
+// Fecha del registro del APP: campo oculto, siempre el momento en que se crea el ticket (no se edita después).
 let cdaAuto = true;
-function fijarCdaAhora() {
+function ahoraLocal(conSegundos = false) {
   const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
-  document.getElementById("c_fecha_cda").value = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  const base = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  return conSegundos ? `${base}:${p2(d.getSeconds())}` : base;
+}
+function fijarCdaAhora() {
+  document.getElementById("c_fecha_cda").value = ahoraLocal();
   cdaAuto = true;
 }
 // Fecha de la falla: se copia sola de la Apertura del CMR (fecha y hora, apenas se escriben) mientras la persona no la cambie a mano.
@@ -1473,6 +1477,12 @@ document.getElementById("btn_crear_ticket").addEventListener("click", async () =
     };
     if (["RESUELTO", "CERRADO"].includes(payload.estado_ticket)) {
       Object.assign(payload, leerFechasSolCierre("c"), leerTextosSolCierre("c"));
+      const ahoraApp = payload.fecha_apertura_cda;
+      if (payload.fecha_solucion_cmr) payload.fecha_solucion_cda = ahoraApp;
+      if (payload.fecha_cierre_cmr) {
+        payload.fecha_cierre_cda = ahoraApp;
+        if (!payload.fecha_solucion_cda) payload.fecha_solucion_cda = ahoraApp;
+      }
       const avance = document.getElementById("c_avance_cmr").value.trim();
       if (avance) payload.avance_cmr = avance;
     }
@@ -1903,23 +1913,20 @@ document.getElementById("e2_btn_guardar").addEventListener("click", async () => 
 // --- Solución / Cierre (masivo o puntual): las 4 fechas en una sola pantalla ---
 // Solo se envían las fechas que el usuario llenó; el servidor ignora por completo las vacías (no toca lo ya guardado).
 const TXT_INFO_SOLUCION = "No es indispensable llenar el campo de solución del ticket";
-const TXT_INFO_SOLUCION_CDA = "Si no reporta fecha de solución del CDA, pero sí de cierre del CDA, el sistema colocará la fecha de cierre como su fecha de solución";
-// HTML de las 4 fechas (CMR primero, luego CDA). Los campos de solución llevan el icono "i" con su ayuda en la esquina superior derecha.
+// HTML de fechas de solución/cierre (CMR; la fecha/hora de APP se captura automáticamente al guardar).
 function htmlFechasSolucionCierre(p, conTextos) {
   const info = (...textos) => `<span class="info-i" tabindex="0" role="note" aria-label="Información">i<span class="info-tip">${textos.join("<br><br>")}</span></span>`;
   const campo = (id, titulo, inf, cls) => `<div class="field campo-info ${cls}"><label>${titulo}</label>${inf}<input id="${p}_${id}" type="datetime-local" /></div>`;
   const caja = (titulo, cuerpo) => `<fieldset class="grupo-fechas"><legend>${titulo}</legend>${cuerpo}</fieldset>`;
   return caja("CMR", campo("sol_cmr", "Fecha de Solución CMR", info(TXT_INFO_SOLUCION), "fh-solucion") + campo("cie_cmr", "Fecha de Cierre CMR", "", "fh-cierre"))
-    + caja("CDA", campo("sol_cda", "Fecha de Solución CDA", info(TXT_INFO_SOLUCION, TXT_INFO_SOLUCION_CDA), "fh-solucion") + campo("cie_cda", "Fecha de Cierre CDA", "", "fh-cierre"))
     + (conTextos ? `<div class="field" style="grid-column:1/-1"><label>Causa de la falla</label><textarea id="${p}_causa" rows="3" maxlength="2000" placeholder="Opcional"></textarea></div>
       <div class="field" style="grid-column:1/-1"><label>Correctivo de la falla</label><textarea id="${p}_correctivo" rows="3" maxlength="2000" placeholder="Opcional"></textarea></div>` : "");
 }
 ["e4", "e5", "c"].forEach((p) => { document.getElementById(`${p}_fechas`).innerHTML = htmlFechasSolucionCierre(p, true); });
 const leerFechasSolCierre = (p) => soloLlenas({
   fecha_solucion_cmr: document.getElementById(`${p}_sol_cmr`).value, fecha_cierre_cmr: document.getElementById(`${p}_cie_cmr`).value,
-  fecha_solucion_cda: document.getElementById(`${p}_sol_cda`).value, fecha_cierre_cda: document.getElementById(`${p}_cie_cda`).value,
 });
-const limpiarFechasSolCierre = (p) => ["sol_cmr", "cie_cmr", "sol_cda", "cie_cda", "causa", "correctivo"].forEach((k) => { const e = document.getElementById(`${p}_${k}`); if (e) e.value = ""; });
+const limpiarFechasSolCierre = (p) => ["sol_cmr", "cie_cmr", "causa", "correctivo"].forEach((k) => { const e = document.getElementById(`${p}_${k}`); if (e) e.value = ""; });
 const leerTextosSolCierre = (p) => {
   const o = {}, v = (k) => { const e = document.getElementById(`${p}_${k}`); return e ? e.value.trim() : ""; };
   if (v("causa")) o.causa_falla = v("causa");
@@ -2045,7 +2052,7 @@ function construirCambiosFilasEnlace({ alcance, cerrado, puertos, filas, masivo,
     if (String(nuevo.olt || "").trim() === "") throw new Error(`El OLT de la fila ${i + 1} no puede quedar vacío.`);
     const c = comparar(p, nuevo);
     if (cerrado && f.cerrar) {
-      if (!cierre.cmr && !cierre.cda) throw new Error("Indica al menos una fecha de cierre (CMR o CDA) para las filas marcadas.");
+      if (!cierre.cmr && !cierre.cda) throw new Error("Indica la fecha de cierre CMR para las filas marcadas.");
       c.estado_puerto = "CERRADO";
       if (cierre.cmr) c.fecha_cierre_cmr = cierre.cmr;
       if (cierre.cda) c.fecha_cierre_cda = cierre.cda;
@@ -2068,7 +2075,7 @@ function construirCambiosTicketEnlace({ ticket, alcance, cerrado, estado, unidad
     if (apertura.falla && apertura.falla !== vTicket("fecha_falla")) masivoBody.fecha_falla = apertura.falla;
     if (avance && String(avance).trim()) masivoBody.avance_cmr = String(avance).trim();
   } else if (alcance === "MASIVO") {
-    if (!cierre.cmr && !cierre.cda) throw new Error("Indica al menos una fecha de cierre (CMR o CDA).");
+    if (!cierre.cmr && !cierre.cda) throw new Error("Indica la fecha de cierre CMR.");
     cerrarBody = soloLlenas({ fecha_cierre_cmr: cierre.cmr, fecha_cierre_cda: cierre.cda });
   }
   return { masivoBody, cerrarBody };
@@ -2164,9 +2171,8 @@ function mcRenderEnlace(alcance, cerrado, estado) {
   document.getElementById("me_apertura_cmr").value = toLocalInputValue(mcTicket.fecha_apertura_cmr);
   document.getElementById("me_fecha_falla").value = toLocalInputValue(mcTicket.fecha_falla);
   document.getElementById("me_avance").value = "";
-  // en MASIVO se precargan las fechas de cierre actuales del ticket; por OLT se piden nuevas
+  // en MASIVO se precarga la fecha de cierre CMR actual del ticket; por OLT se pide nueva (APP se asigna al guardar)
   document.getElementById("me_cierre_cmr").value = porOlt ? "" : toLocalInputValue(mcTicket.fecha_solucion_cmr);
-  document.getElementById("me_cierre_cda").value = porOlt ? "" : toLocalInputValue(mcTicket.fecha_solucion_cda);
   document.getElementById("me_btn_guardar").textContent =
     cerrado ? (porOlt ? "Cerrar OLT marcados" : "Cerrar Todo el Ticket") : (porOlt ? "Guardar Cambios por OLT" : "Aplicar a Todo el Ticket");
   document.getElementById("mc_enlace").classList.remove("hidden");
@@ -2178,7 +2184,7 @@ document.getElementById("me_btn_guardar").addEventListener("click", async () => 
     const { alcance, cerrado, estado } = meCtx;
     const porOlt = alcance !== "MASIVO";
     const val = (id) => document.getElementById(id).value;
-    const cierre = { cmr: val("me_cierre_cmr"), cda: val("me_cierre_cda") };
+    const cierre = { cmr: val("me_cierre_cmr"), cda: cerrado && porOlt && val("me_cierre_cmr") ? ahoraLocal(true) : "" };
 
     const filas = [];
     if (porOlt) {
@@ -2284,10 +2290,10 @@ function renderDetalle(editable, log) {
         ${campoTexto("Categoría", t.categoria_afectacion)}
         ${campoTexto("Afectación", t.afectacion)}
         ${campoTexto("Comentario", t.comentario)}
-        ${campoTexto("Fecha del registro del CDA", t.fecha_apertura_cda)}
+        ${campoTexto("Fecha del registro del APP", t.fecha_apertura_cda)}
         ${campoTexto("Fecha de la Falla", t.fecha_falla)}
         ${campoTexto("Apertura CMR", t.fecha_apertura_cmr)}
-        ${campoTexto("Solución CDA", t.fecha_solucion_cda)}
+        ${campoTexto("Solución APP", t.fecha_solucion_cda)}
         ${campoTexto("Solución CMR", t.fecha_solucion_cmr)}
       </div>
       <p><strong>Descripción:</strong> ${t.descripcion || "-"}</p>
@@ -2307,10 +2313,10 @@ function renderDetalle(editable, log) {
         <div class="field"><label>Categoría de la Afectación</label>${campoSelect("d_categoria", LOOKUPS.categorias.map(c=>c.nombre), t.categoria_afectacion)}</div>
         <div class="field"><label>Afectación</label>${campoSelect("d_afectacion", LOOKUPS.afectaciones.map(a=>a.nombre), t.afectacion)}</div>
         <div class="field"><label>Comentario</label>${campoSelect("d_comentario", LOOKUPS.comentarios.map(c=>c.nombre), t.comentario)}</div>
-        <div class="field"><label>Fecha del registro del CDA</label><span class="valor-fijo">${escHtml(formatearFechaHora(t.fecha_apertura_cda) || "-")}</span></div>
+        <div class="field"><label>Fecha del registro del APP</label><span class="valor-fijo">${escHtml(formatearFechaHora(t.fecha_apertura_cda) || "-")}</span></div>
         <div class="field"><label>Fecha de la Falla</label>${campoInput("d_fecha_falla", toLocalInputValue(t.fecha_falla), "datetime-local")}</div>
         <div class="field"><label>Apertura CMR</label>${campoInput("d_fecha_apertura_cmr", toLocalInputValue(t.fecha_apertura_cmr), "datetime-local")}</div>
-        <div class="field"><label>Solución CDA</label>${campoInput("d_fecha_solucion_cda", toLocalInputValue(t.fecha_solucion_cda), "datetime-local")}</div>
+        <div class="field"><label>Solución APP</label><span class="valor-fijo">${escHtml(formatearFechaHora(t.fecha_solucion_cda) || "-")}</span></div>
         <div class="field"><label>Solución CMR</label>${campoInput("d_fecha_solucion_cmr", toLocalInputValue(t.fecha_solucion_cmr), "datetime-local")}</div>
       </div>
       <div class="field"><label>Descripción</label><textarea id="d_descripcion" rows="2">${t.descripcion || ""}</textarea></div>
@@ -2366,7 +2372,7 @@ function renderDetalle(editable, log) {
     div.className = "log-entry";
     const detalleCampo = l.ticket_puerto_id ? `[${l.olt} | ${l.tarjeta} | ${l.puerto}] ` : "";
     div.innerHTML = `
-      <div>${detalleCampo}<strong>${l.campo}</strong>: ${l.valor_anterior ?? "-"} → ${l.valor_nuevo ?? "-"}</div>
+      <div>${detalleCampo}<strong>${etiquetaCampoLog(l.campo)}</strong>: ${l.valor_anterior ?? "-"} → ${l.valor_nuevo ?? "-"}</div>
       <div class="meta">${l.tipo_cambio} · ${l.usuario_email} · ${fechaLogCaracas(l.fecha)}</div>
     `;
     cont.appendChild(div);
@@ -2388,7 +2394,7 @@ async function guardarEdicionDetalle() {
       estado_ticket: "d_estado", unidad_resolutoria: "d_unidad",
       categoria_afectacion: "d_categoria", afectacion: "d_afectacion", comentario: "d_comentario",
       fecha_apertura_cmr: "d_fecha_apertura_cmr", fecha_falla: "d_fecha_falla",
-      fecha_solucion_cda: "d_fecha_solucion_cda", fecha_solucion_cmr: "d_fecha_solucion_cmr",
+      fecha_solucion_cmr: "d_fecha_solucion_cmr",
       descripcion: "d_descripcion", avance_cmr: "d_avance",
     };
     for (const [campo, id] of Object.entries(posibles)) {
@@ -2623,20 +2629,20 @@ const CL_COLS = [
   { f: "avance_cmr", t: "Avance CMR", tipo: "texto", ed: true, vacio: true, w: 260 },
   { f: "causa_falla", t: "Causa de la falla", tipo: "texto", ed: true, vacio: true, w: 260 },
   { f: "correctivo", t: "Correctivo de la falla", tipo: "texto", ed: true, vacio: true, w: 260 },
-  { f: "fecha_apertura_cda", t: "Registro CDA", tipo: "fecha", ed: false, w: 140 },
+  { f: "fecha_apertura_cda", t: "Registro APP", tipo: "fecha", ed: false, w: 140 },
   { f: "fecha_apertura_cmr", t: "Apertura CMR", tipo: "fecha", ed: true, w: 140 },
   { f: "fecha_falla", t: "Fecha de la falla", tipo: "fecha", ed: true, w: 140 },
   { f: "dia_apertura", t: "Día apertura CMR", tipo: "dato", w: 90 },
   { f: "mes_apertura", t: "Mes apertura CMR", tipo: "dato", w: 90 },
   { f: "anio_apertura", t: "Año apertura CMR", tipo: "dato", w: 90 },
   { f: "grupo_horario", t: "Grupo horario CMR", tipo: "dato", w: 120 },
-  { f: "fecha_cierre_cda", t: "Cierre CDA", tipo: "fecha", ed: true, w: 140 },
+  { f: "fecha_cierre_cda", t: "Cierre APP", tipo: "fecha", ed: false, w: 140 },
   { f: "fecha_cierre_cmr", t: "Cierre CMR", tipo: "fecha", ed: true, w: 140 },
-  { f: "fecha_solucion_cda", t: "Solución CDA", tipo: "fecha", ed: true, w: 140 },
+  { f: "fecha_solucion_cda", t: "Solución APP", tipo: "fecha", ed: false, w: 140 },
   { f: "fecha_solucion_cmr", t: "Solución CMR", tipo: "fecha", ed: true, w: 140 },
-  { f: "tiempo_curso_cda_h", t: "Tiempo en curso CDA (h)", tipo: "horas", w: 120 },
+  { f: "tiempo_curso_cda_h", t: "Tiempo en curso APP (h)", tipo: "horas", w: 120 },
   { f: "tiempo_curso_cmr_h", t: "Tiempo en curso CMR (h)", tipo: "horas", w: 120 },
-  { f: "tiempo_cerrar_cda_h", t: "Tiempo en cerrar CDA (h)", tipo: "horas", w: 120 },
+  { f: "tiempo_cerrar_cda_h", t: "Tiempo en cerrar APP (h)", tipo: "horas", w: 120 },
   { f: "tiempo_cerrar_cmr_h", t: "Tiempo en cerrar CMR (h)", tipo: "horas", w: 120 },
   { f: "semaforo_curso_cmr", t: "Semáforo tiempo en curso CMR", tipo: "sem", w: 130 },
   { f: "semaforo_cierre_cmr", t: "Semáforo tiempo de cierre CMR", tipo: "sem", w: 130 },
@@ -2644,11 +2650,11 @@ const CL_COLS = [
   { f: "semaforo", t: "Semáforo tiempo abierto CMR", tipo: "sem", w: 130 },
   { f: "tiempo_cierre_horas", t: "Tiempo hasta el cierre CMR (h)", tipo: "horas", w: 130 },
   { f: "plazo_solucion_cmr_h", t: "Plazo Solución CMR (h)", tipo: "horas", w: 125 },
-  { f: "plazo_solucion_cda_h", t: "Plazo Solución CDA (h)", tipo: "horas", w: 125 },
+  { f: "plazo_solucion_cda_h", t: "Plazo Solución APP (h)", tipo: "horas", w: 125 },
   { f: "plazo_cierre_cmr_h", t: "Plazo Cierre CMR (h)", tipo: "horas", w: 120 },
-  { f: "plazo_cierre_cda_h", t: "Plazo Cierre CDA (h)", tipo: "horas", w: 120 },
+  { f: "plazo_cierre_cda_h", t: "Plazo Cierre APP (h)", tipo: "horas", w: 120 },
   { f: "plazo_certificar_cmr_h", t: "Plazo Certificar CMR (h)", tipo: "horas", w: 130 },
-  { f: "plazo_certificar_cda_h", t: "Plazo Certificar CDA (h)", tipo: "horas", w: 130 },
+  { f: "plazo_certificar_cda_h", t: "Plazo Certificar APP (h)", tipo: "horas", w: 130 },
   { f: "dia_cierre", t: "Día cierre CMR", tipo: "dato", w: 90 },
   { f: "mes_cierre", t: "Mes cierre CMR", tipo: "dato", w: 90 },
   { f: "anio_cierre", t: "Año cierre CMR", tipo: "dato", w: 90 },
@@ -5113,7 +5119,7 @@ async function descargarDataTicket(ticket) {
     const [det, logd, cons] = await Promise.all([apiGet(`/tickets/${enc}`), apiGet(`/tickets/${enc}/log`), apiGet(`/consulta?ticket_cmr=${enc}`)]);
     let onus = null;
     if (ROLES_PANEL_CLIENTES.includes(currentUser.rol)) { try { onus = (await apiGet(`/tickets/${enc}/onus`)).onus; } catch (e) { onus = null; } }
-    const etq = (k) => { const t = String(k).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
+    const etq = (k) => { const t = String(k).replace(/_cda(_h)?$/i, "_app$1").replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
     const esFecha = (k) => /^(fecha_|creado_en|actualizado_en)/.test(k);
     const valor = (k, v) => (v === null || v === undefined ? "" : esFecha(k) && v ? formatearFechaHora(v) : v);
     const wb = XLSX.utils.book_new();
@@ -5153,7 +5159,7 @@ function valorLogLegible(clave, v) {
   if (/^(fecha_|creado_en|actualizado_en)/.test(clave)) return formatearFechaHora(v);
   return escHtml(v);
 }
-function etiquetaCampoLog(clave) { return escHtml(String(clave).replace(/_/g, " ")); }
+function etiquetaCampoLog(clave) { return escHtml(String(clave).replace(/_cda(_h)?$/i, "_app$1").replace(/_/g, " ")); }
 // HTML de solo lectura con TODO lo guardado del ticket: sus campos, sus registros (puertos) y el log de cambios
 function htmlDetalleLog(ticket, puertos, log) {
   const kv = Object.entries(ticket).map(([k, v]) =>
@@ -5167,7 +5173,7 @@ function htmlDetalleLog(ticket, puertos, log) {
   const entradas = (log || []).length
     ? log.map((l) => {
         const det = l.ticket_puerto_id ? `[${escHtml(l.olt ?? "")} | ${escHtml(l.tarjeta ?? "")} | ${escHtml(l.puerto ?? "")}] ` : "";
-        return `<div class="log-entry"><div>${det}<strong>${escHtml(l.campo)}</strong>: ${escHtml(l.valor_anterior ?? "-")} → ${escHtml(l.valor_nuevo ?? "-")}</div>` +
+        return `<div class="log-entry"><div>${det}<strong>${etiquetaCampoLog(l.campo)}</strong>: ${escHtml(l.valor_anterior ?? "-")} → ${escHtml(l.valor_nuevo ?? "-")}</div>` +
           `<div class="meta">${escHtml(l.tipo_cambio)} · ${escHtml(l.usuario_email)} · ${escHtml(fechaLogCaracas(l.fecha))}</div></div>`;
       }).join("")
     : `<p class="ml-vacio">Sin cambios registrados.</p>`;

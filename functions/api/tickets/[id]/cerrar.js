@@ -22,11 +22,10 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
     .first();
   if (!ticket) return notFound("Ticket no encontrado");
 
-  // Se puede indicar una sola de las dos fechas: la que no se envía se deja como estaba en cada registro.
   const cmr = String(body.fecha_cierre_cmr || "").trim() || null;
-  const cda = String(body.fecha_cierre_cda || "").trim() || null;
-  if (!cmr && !cda) return badRequest("Debe indicar al menos una fecha de cierre (CMR o CDA).");
-  if ((cmr && !FECHA.test(cmr)) || (cda && !FECHA.test(cda))) return badRequest("Las fechas de cierre no tienen un formato válido.");
+  if (!cmr) return badRequest("Debe indicar la fecha de cierre CMR.");
+  if (!FECHA.test(cmr)) return badRequest("La fecha de cierre CMR no tiene un formato válido.");
+  const cda = new Date(Date.now() - 4 * 3600000).toISOString().slice(0, 19);
 
   const { results: registros } = await db
     .prepare("SELECT id, estado_puerto, fecha_cierre_cmr, fecha_cierre_cda FROM ticket_puertos WHERE ticket_id = ?")

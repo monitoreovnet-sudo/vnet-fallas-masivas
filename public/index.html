@@ -16,7 +16,6 @@
 <body>
   <div id="login_screen" class="login-screen">
     <div class="login-box">
-      <img src="assets/atc-logo.png" alt="Gerencia General de ATC" class="login-logo-atc" />
       <div class="brand-mark" style="font-size:22px;">vnet</div>
       <h2>Iniciar Sesión</h2>
       <div class="field"><label>Correo</label><input id="login_email" type="email" autocomplete="username" /></div>
@@ -35,7 +34,6 @@
 
   <div id="cambio_screen" class="login-screen hidden">
     <div class="login-box">
-      <img src="assets/atc-logo.png" alt="Gerencia General de ATC" class="login-logo-atc" />
       <div class="brand-mark" style="font-size:22px;">vnet</div>
       <h2>Crea tu contraseña</h2>
       <p class="hint">Es tu primer ingreso. Escribe una contraseña nueva: mínimo 8 caracteres, con al menos un número y una letra mayúscula. Puedes usar cualquier carácter especial.</p>
@@ -246,7 +244,7 @@
     <!-- Indicadores del ticket (solo en "Cambio de Campo") -->
     <div id="mc_cards" class="mc-cards hidden">
       <div class="mc-card"><span class="mc-card-titulo">Fecha de apertura de CMR</span><span class="mc-card-valor" id="mc_card_apertura_cmr">-</span></div>
-      <div class="mc-card"><span class="mc-card-titulo">Fecha del registro del CDA</span><span class="mc-card-valor" id="mc_card_apertura_cda">-</span></div>
+      <div class="mc-card"><span class="mc-card-titulo">Fecha del registro del APP</span><span class="mc-card-valor" id="mc_card_apertura_cda">-</span></div>
       <div class="mc-card"><span class="mc-card-titulo">Oficina</span><span class="mc-card-valor" id="mc_card_oficina">-</span></div>
       <div class="mc-card"><span class="mc-card-titulo">Unidad resolutoria</span><span class="mc-card-valor" id="mc_card_unidad">-</span></div>
       <div class="mc-card"><span class="mc-card-titulo">Estado del ticket</span><span class="mc-card-valor" id="mc_card_estado">-</span></div>
@@ -390,7 +388,6 @@
       </div>
       <div id="me_bloque_cierre" class="grid-2 hidden">
         <div class="field"><label id="me_lbl_cierre_cmr">Fecha de Cierre CMR</label><input id="me_cierre_cmr" type="datetime-local" /></div>
-        <div class="field"><label id="me_lbl_cierre_cda">Fecha de Cierre CDA</label><input id="me_cierre_cda" type="datetime-local" /></div>
       </div>
       <div id="me_bloque_avance" class="field hidden">
         <label>Avance del CMR</label>
@@ -408,7 +405,6 @@
     <div class="db-topbar">
       <img src="assets/vnet-logo.png" alt="VNET" class="db-topbar-logo" />
       <img src="assets/titulo-pizarra.png" alt="Pizarra de Monitoreo" class="db-topbar-titulo" />
-      <img src="assets/atc-logo.png" alt="Gerencia General de ATC" class="db-topbar-logo" />
       <button type="button" class="db-toggle-vista" id="piz_btn_vista" title="Ocultar indicadores y filtros" aria-label="Ocultar o mostrar indicadores y filtros" aria-expanded="true">▲</button>
     </div>
     <div class="db-estado-row">
@@ -466,7 +462,6 @@
     <div class="db-topbar">
       <img src="assets/vnet-logo.png" alt="VNET" class="db-topbar-logo" />
       <img src="assets/titulo-reporte.png" alt="Reporte Diario de Fallas Masivas" class="db-topbar-titulo" />
-      <img src="assets/atc-logo.png" alt="Gerencia General de ATC" class="db-topbar-logo" />
     </div>
     <div class="db-estado-row">
       <div class="db-estado-card"><div class="titulo">En Curso Asignado</div><div class="valor" id="rep_kpi_curso">-</div></div>
@@ -553,7 +548,6 @@
     <div class="db-topbar">
       <img src="assets/vnet-logo.png" alt="VNET" class="db-topbar-logo" />
       <div class="db-topbar-texto">Ciclo 2026</div>
-      <img src="assets/atc-logo.png" alt="Gerencia General de ATC" class="db-topbar-logo" />
     </div>
     <div class="db-estado-row">
       <div class="db-estado-card"><div class="titulo">En Curso Asignado</div><div class="valor" id="cic_kpi_curso">-</div></div>

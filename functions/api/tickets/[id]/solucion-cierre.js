@@ -33,10 +33,12 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
   const alcance = body.alcance === "PUNTUAL" ? "PUNTUAL" : body.alcance === "MASIVO" ? "MASIVO" : null;
   if (!alcance) return badRequest("Indica si el cambio es masivo o puntual.");
   const f = (k) => String(body[k] || "").trim() || null;
-  const sCmr = f("fecha_solucion_cmr"), cCmr = f("fecha_cierre_cmr"), sCda = f("fecha_solucion_cda"), cCda = f("fecha_cierre_cda");
+  const sCmr = f("fecha_solucion_cmr"), cCmr = f("fecha_cierre_cmr");
   const causa = String(body.causa_falla || "").trim().slice(0, 2000) || null, correctivo = String(body.correctivo || "").trim().slice(0, 2000) || null;
-  if (!sCmr && !cCmr && !sCda && !cCda) return badRequest("Llena al menos una fecha (solución o cierre).");
-  if ([sCmr, cCmr, sCda, cCda].some((v) => v && !FECHA.test(v))) return badRequest("Alguna fecha no tiene un formato válido.");
+  if (!sCmr && !cCmr) return badRequest("Llena al menos una fecha de CMR (solución o cierre).");
+  if ([sCmr, cCmr].some((v) => v && !FECHA.test(v))) return badRequest("Alguna fecha no tiene un formato válido.");
+  const ahoraApp = new Date(Date.now() - 4 * 3600000).toISOString().slice(0, 19);
+  const sCda = sCmr ? ahoraApp : null, cCda = cCmr ? ahoraApp : null;
 
   const { results: registros } = await db
     .prepare("SELECT id, estado_puerto, fecha_solucion_cmr, fecha_solucion_cda, fecha_cierre_cmr, fecha_cierre_cda, causa_falla, correctivo FROM ticket_puertos WHERE ticket_id = ?")
@@ -74,12 +76,9 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
   let nuevoCmrAlgunoR = false, nuevoCdaAlgunoR = false;
   for (const r of objetivos) {
     const nuevoEstado = cierra || r.estado_puerto === "CERRADO" || !vacio(r.fecha_cierre_cmr) ? "CERRADO" : "RESUELTO";
-    // Solución CDA vacía + Cierre CDA llena → la solución toma la fecha del cierre (solo si el registro no tenía solución CDA)
+    // Solución APP vacía + Cierre APP llena → la solución toma la fecha del cierre (solo si el registro no tenía solución APP)
     let solCda = sCda ?? (cCda && vacio(r.fecha_solucion_cda) ? cCda : null);
-    // Sincronía CMR ↔ CDA: si una de las dos fechas de solución queda vacía y la otra existe, se duplica.
     let solCmr = sCmr;
-    if (vacio(solCmr) && vacio(r.fecha_solucion_cmr)) solCmr = solCda ?? (vacio(r.fecha_solucion_cda) ? null : r.fecha_solucion_cda);
-    if (vacio(solCda) && vacio(r.fecha_solucion_cda)) solCda = solCmr ?? (vacio(r.fecha_solucion_cmr) ? null : r.fecha_solucion_cmr);
     if (solCmr) nuevoCmrAlgunoR = true;
     if (solCda) nuevoCdaAlgunoR = true;
     stmts.push(
